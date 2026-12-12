@@ -23,4 +23,5 @@ jobs:
             -scheme glMusic \
             -destination 'platform=macOS' \
             -onlyUsePackageVersionsFromResolvedFile \
+            CODE_SIGNING_ALLOWED=NO \
             test

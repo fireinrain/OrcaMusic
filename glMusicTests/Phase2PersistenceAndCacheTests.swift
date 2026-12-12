@@ -29,15 +29,15 @@ final class Phase2PersistenceAndCacheTests: XCTestCase {
 
         cache.setData(data1, forKey: "old_key")
         cache.waitForPendingWrites()
-        try await Task.sleep(for: .milliseconds(25))
+        try await Task.sleep(for: .milliseconds(50))
 
         cache.setData(data2, forKey: "mid_key")
         cache.waitForPendingWrites()
-        try await Task.sleep(for: .milliseconds(25))
+        try await Task.sleep(for: .milliseconds(50))
 
         // 访问 old_key 使其 LRU 时间戳变新，然后写入 data3 触发淘汰，应淘汰 mid_key 而保留 old_key 与 new_key
         XCTAssertEqual(cache.data(forKey: "old_key"), data1)
-        try await Task.sleep(for: .milliseconds(25))
+        try await Task.sleep(for: .milliseconds(50))
 
         cache.setData(data3, forKey: "new_key")
         cache.waitForPendingWrites()
@@ -76,8 +76,11 @@ final class Phase2PersistenceAndCacheTests: XCTestCase {
         // 500ms 防抖窗口内尚未落盘
         XCTAssertFalse(FileManager.default.fileExists(atPath: fileURL.path))
 
-        // 等待超过防抖延迟后自动落盘
-        try await Task.sleep(for: .milliseconds(700))
+        // 轮询等待防抖异步落盘完成（兼容高负载 CI VM 调度延迟）
+        let deadline = Date().addingTimeInterval(4.0)
+        while !FileManager.default.fileExists(atPath: fileURL.path) && Date() < deadline {
+            try await Task.sleep(for: .milliseconds(50))
+        }
         XCTAssertTrue(FileManager.default.fileExists(atPath: fileURL.path))
 
         let reloaded = HistoryManager(fileURL: fileURL, loadOnInit: true)
@@ -116,7 +119,13 @@ final class Phase2PersistenceAndCacheTests: XCTestCase {
         let rawBeforeDebounce = try Data(contentsOf: fileURL)
         XCTAssertEqual(rawBeforeDebounce, corruptPayload)
 
-        try await Task.sleep(for: .milliseconds(700))
+        let deadline = Date().addingTimeInterval(4.0)
+        while Date() < deadline {
+            if let currentData = try? Data(contentsOf: fileURL), currentData != corruptPayload {
+                break
+            }
+            try await Task.sleep(for: .milliseconds(50))
+        }
         let reloaded = CustomPlaylistManager(storageFileURL: fileURL, loadOnInit: true)
         XCTAssertEqual(reloaded.playlists.map(\.name), ["Night Mix"])
     }

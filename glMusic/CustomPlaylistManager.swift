@@ -170,7 +170,7 @@ final class CustomPlaylistManager {
         saveTask?.cancel()
         let items = self.playlists
         let fileURL = self.storageFileURL
-        saveTask = Task.detached(priority: .background) {
+        saveTask = Task.detached(priority: .utility) {
             do {
                 try await Task.sleep(for: .milliseconds(500))
             } catch {

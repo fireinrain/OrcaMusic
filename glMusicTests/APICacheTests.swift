@@ -75,9 +75,11 @@ final class APICacheTests: XCTestCase {
         let payload3 = TestPayload(id: 3, title: String(repeating: "c", count: 80))
 
         await cache.set("k1", value: payload1, ttl: 60)
-        try await Task.sleep(for: .milliseconds(30))
+        await cache.waitForPendingDiskOperations()
+        try await Task.sleep(for: .milliseconds(50))
         await cache.set("k2", value: payload2, ttl: 60)
-        try await Task.sleep(for: .milliseconds(30))
+        await cache.waitForPendingDiskOperations()
+        try await Task.sleep(for: .milliseconds(50))
         await cache.set("k3", value: payload3, ttl: 60)
         await cache.waitForPendingDiskOperations()
 

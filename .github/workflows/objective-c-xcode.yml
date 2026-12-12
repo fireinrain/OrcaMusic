@@ -33,6 +33,7 @@ jobs:
             -project glMusic.xcodeproj \
             -scheme glMusic \
             -destination 'generic/platform=macOS' \
+            -onlyUsePackageVersionsFromResolvedFile \
             CODE_SIGNING_ALLOWED=NO
 
       - name: Run Unit Tests
@@ -42,4 +43,5 @@ jobs:
             -project glMusic.xcodeproj \
             -scheme glMusic \
             -destination 'platform=macOS' \
+            -onlyUsePackageVersionsFromResolvedFile \
             CODE_SIGNING_ALLOWED=NO

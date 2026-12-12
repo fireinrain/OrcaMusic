@@ -161,20 +161,29 @@ final class SleepTimerManager {
     }
 
     /// 专供测试验证淡出过程仅调节临时输出增益而保留用户音量与 UserDefaults
-    func startFadeOutForTesting(duration: TimeInterval = 0.2) {
+    func startFadeOutForTesting(duration: TimeInterval = 0.25, stepInterval: TimeInterval = 0.05) {
         sessionGeneration &+= 1
         activeOption = .minutes(1)
-        startSmoothFadeOut(totalFadeSeconds: duration, expectedGeneration: sessionGeneration)
+        startSmoothFadeOut(
+            totalFadeSeconds: duration,
+            stepInterval: stepInterval,
+            expectedGeneration: sessionGeneration
+        )
     }
 
-    private func startSmoothFadeOut(totalFadeSeconds: TimeInterval, expectedGeneration: UInt64) {
+    private func startSmoothFadeOut(
+        totalFadeSeconds: TimeInterval,
+        stepInterval: TimeInterval = 0.5,
+        expectedGeneration: UInt64
+    ) {
         guard player != nil, !isFadingOut else { return }
         isFadingOut = true
 
-        let totalSteps = max(1, Int(round(totalFadeSeconds / 0.5)))
+        let interval = max(0.02, stepInterval)
+        let totalSteps = max(1, Int(round(totalFadeSeconds / interval)))
         var step = 0
         fadeTimer?.invalidate()
-        let scheduled = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in
+        let scheduled = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self,
                       self.isActive,

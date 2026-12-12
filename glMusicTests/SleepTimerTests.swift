@@ -91,9 +91,12 @@ final class SleepTimerTests: XCTestCase {
         player.sleepFadeGain = 1.0
 
         mgr.start(option: .minutes(1), player: player)
-        mgr.startFadeOutForTesting(duration: 0.6)
+        mgr.startFadeOutForTesting(duration: 0.25, stepInterval: 0.05)
 
-        try await Task.sleep(for: .milliseconds(650))
+        let deadline = Date().addingTimeInterval(3.0)
+        while player.sleepFadeGain >= 1.0 && Date() < deadline {
+            try await Task.sleep(for: .milliseconds(40))
+        }
 
         XCTAssertLessThan(player.sleepFadeGain, 1.0)
         XCTAssertEqual(player.volume, 0.72, accuracy: 0.0001)

@@ -205,7 +205,7 @@ final class HistoryManager {
         let itemsToSave = historyItems
         let targetURL = fileURL
         saveTask?.cancel()
-        saveTask = Task.detached(priority: .background) {
+        saveTask = Task.detached(priority: .utility) {
             do {
                 try await Task.sleep(for: .milliseconds(500))
             } catch {
