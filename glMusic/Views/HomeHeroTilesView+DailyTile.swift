@@ -1,4 +1,5 @@
 import SwiftUI
+import os
 
 // MARK: - HomeHeroTilesView Daily Recommend Tile Extension
 
@@ -126,7 +127,7 @@ extension HomeHeroTilesView {
             }
         }
         .onTapGesture {
-            selection = "daily_recommend"
+            selection = "daily"
         }
     }
 
@@ -139,7 +140,7 @@ extension HomeHeroTilesView {
                     player.playAll(songs)
                 }
             } catch {
-                print("一键播放每日推荐失败: \(error)")
+                AppLogger.ui.error("一键播放每日推荐失败: \(error.localizedDescription, privacy: .public)")
             }
             isLoadingDaily = false
         }

@@ -2,6 +2,98 @@ import SwiftUI
 import AppKit
 import QuartzCore
 
+// MARK: - Shared AppKit Window Visibility & CoreAnimation Power-Saving Helpers
+
+@MainActor
+func setCALayer(_ layer: CALayer, animating shouldAnimate: Bool) {
+    if shouldAnimate {
+        if layer.speed == 0.0 {
+            let pausedTime = layer.timeOffset
+            layer.speed = 1.0
+            layer.timeOffset = 0.0
+            layer.beginTime = 0.0
+            let timeSincePause = layer.convertTime(CACurrentMediaTime(), from: nil) - pausedTime
+            layer.beginTime = timeSincePause
+        }
+    } else {
+        if layer.speed != 0.0 {
+            let pausedTime = layer.convertTime(CACurrentMediaTime(), from: nil)
+            layer.speed = 0.0
+            layer.timeOffset = pausedTime
+        }
+    }
+}
+
+@MainActor
+final class NSViewWindowVisibilityObserver {
+    private weak var view: NSView?
+    private nonisolated(unsafe) var tokens: [NSObjectProtocol] = []
+    private let onVisibilityChange: (Bool) -> Void
+    private(set) var isVisible: Bool = true
+
+    init(view: NSView, onVisibilityChange: @escaping (Bool) -> Void) {
+        self.view = view
+        self.onVisibilityChange = onVisibilityChange
+    }
+
+    func updateWindowObservers() {
+        for token in tokens {
+            NotificationCenter.default.removeObserver(token)
+        }
+        tokens.removeAll()
+
+        guard let window = view?.window else {
+            setVisible(false)
+            return
+        }
+
+        let center = NotificationCenter.default
+        let names: [Notification.Name] = [
+            NSWindow.didChangeOcclusionStateNotification,
+            NSWindow.didMiniaturizeNotification,
+            NSWindow.didDeminiaturizeNotification,
+            NSWindow.willCloseNotification
+        ]
+        for name in names {
+            let isWillClose = (name == NSWindow.willCloseNotification)
+            let token = center.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    if isWillClose {
+                        self.setVisible(false)
+                    } else {
+                        self.refreshVisibility()
+                    }
+                }
+            }
+            tokens.append(token)
+        }
+        refreshVisibility()
+    }
+
+    func refreshVisibility() {
+        guard let window = view?.window else {
+            setVisible(false)
+            return
+        }
+        let isOccluded = !window.occlusionState.contains(.visible)
+        let visible = window.isVisible && !window.isMiniaturized && !isOccluded
+        setVisible(visible)
+    }
+
+    private func setVisible(_ newValue: Bool) {
+        guard isVisible != newValue else { return }
+        isVisible = newValue
+        onVisibilityChange(newValue)
+    }
+
+    deinit {
+        for token in tokens {
+            NotificationCenter.default.removeObserver(token)
+        }
+    }
+}
+
 // MARK: - CoreAnimation 硬件加速流光画布 (GPU 纹理合成器驱动，0.0% CPU 占用)
 
 final class FluidAuraNSView: NSView {
@@ -10,6 +102,8 @@ final class FluidAuraNSView: NSView {
     private var currentSongId: Int = -1
     private var isPlaying: Bool = true
     private var isFluidMotionEnabled: Bool = true
+    private var isWindowVisible: Bool = false
+    private var visibilityObserver: NSViewWindowVisibilityObserver?
     private var currentPalette: ArtworkColorPalette?
     private var lastBounds: CGSize = .zero
     private var hasConfiguredLayout: Bool = false
@@ -17,11 +111,21 @@ final class FluidAuraNSView: NSView {
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         setupLayers()
+        setupVisibilityObserver()
     }
 
     required init?(coder: NSCoder) {
         super.init(coder: coder)
         setupLayers()
+        setupVisibilityObserver()
+    }
+
+    private func setupVisibilityObserver() {
+        visibilityObserver = NSViewWindowVisibilityObserver(view: self) { [weak self] visible in
+            guard let self else { return }
+            self.isWindowVisible = visible
+            self.applyAnimationSpeed()
+        }
     }
 
     private func setupLayers() {
@@ -43,6 +147,7 @@ final class FluidAuraNSView: NSView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        visibilityObserver?.updateWindowObservers()
         guard window != nil else { return }
         needsLayout = true
     }
@@ -294,25 +399,13 @@ final class FluidAuraNSView: NSView {
     private func updateAnimationSpeed(isPlaying: Bool, isFluidMotionEnabled: Bool) {
         self.isPlaying = isPlaying
         self.isFluidMotionEnabled = isFluidMotionEnabled
-        let shouldAnimate = isPlaying && isFluidMotionEnabled
-        guard let rootLayer = self.layer else { return }
+        applyAnimationSpeed()
+    }
 
-        if shouldAnimate {
-            if rootLayer.speed == 0.0 {
-                let pausedTime = rootLayer.timeOffset
-                rootLayer.speed = 1.0
-                rootLayer.timeOffset = 0.0
-                rootLayer.beginTime = 0.0
-                let timeSincePause = rootLayer.convertTime(CACurrentMediaTime(), from: nil) - pausedTime
-                rootLayer.beginTime = timeSincePause
-            }
-        } else {
-            if rootLayer.speed != 0.0 {
-                let pausedTime = rootLayer.convertTime(CACurrentMediaTime(), from: nil)
-                rootLayer.speed = 0.0
-                rootLayer.timeOffset = pausedTime
-            }
-        }
+    private func applyAnimationSpeed() {
+        guard let rootLayer = self.layer else { return }
+        let shouldAnimate = isPlaying && isFluidMotionEnabled && isWindowVisible && window != nil
+        setCALayer(rootLayer, animating: shouldAnimate)
     }
 
     private func makeLissajousPath(

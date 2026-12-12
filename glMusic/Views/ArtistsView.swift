@@ -6,6 +6,7 @@
 //
 
 import SwiftUI
+import os
 
 struct ArtistsView: View {
     @Binding var selection: String?
@@ -59,7 +60,7 @@ struct ArtistsView: View {
         do {
             artists = try await NetworkManager.shared.topArtists(limit: 30)
         } catch {
-            print("ArtistsView error: \(error)")
+            AppLogger.ui.error("ArtistsView 加载失败: \(error.localizedDescription, privacy: .public)")
         }
         isLoading = false
     }

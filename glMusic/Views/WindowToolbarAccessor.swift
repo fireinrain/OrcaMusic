@@ -10,6 +10,8 @@ import SwiftUI
 
 /// Window Toolbar Accessor: 清除系统默认的 sidebar toggle 按钮，并优化窗口样式与初始键盘焦点
 struct WindowToolbarAccessor: NSViewRepresentable {
+    var onVisibilityChanged: ((Bool) -> Void)?
+
     func makeCoordinator() -> Coordinator {
         Coordinator()
     }
@@ -17,12 +19,33 @@ struct WindowToolbarAccessor: NSViewRepresentable {
     class Coordinator {
         var didClearInitialFocus = false
         var isConfigured = false
+        var visibilityObserver: NSViewWindowVisibilityObserver?
+    }
+
+    private final class AccessorHostView: NSView {
+        var onMoveToWindow: ((NSWindow?) -> Void)?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            onMoveToWindow?(window)
+        }
     }
 
     func makeNSView(context: Context) -> NSView {
         ThinScrollerConfigurator.shared.configureIfNeeded()
-        let view = NSView()
+        let view = AccessorHostView()
+        let observer = NSViewWindowVisibilityObserver(view: view) { visible in
+            onVisibilityChanged?(visible)
+        }
+        context.coordinator.visibilityObserver = observer
+        view.onMoveToWindow = { window in
+            observer.updateWindowObservers()
+            DispatchQueue.main.async {
+                configureWindow(window, coordinator: context.coordinator)
+            }
+        }
         DispatchQueue.main.async {
+            observer.updateWindowObservers()
             configureWindow(view.window, coordinator: context.coordinator)
         }
         return view
@@ -68,6 +91,9 @@ struct WindowToolbarAccessor: NSViewRepresentable {
             }
         }
 
+        // 3. 使用公开 AppKit API 为窗口内所有 NSScrollView 统一设置现代浮层滚动条样式
+        ThinScrollerConfigurator.shared.applyOverlayStyle(in: window.contentView)
+
         // 启动时避免抢占焦点，但保留正常键盘交互链路
         window.initialFirstResponder = nil
         if !coordinator.didClearInitialFocus {
@@ -105,87 +131,23 @@ struct WindowToolbarAccessor: NSViewRepresentable {
     }
 }
 
-/// 全局滚动条样式管理器：将滚动条定制为超细 (4.5pt)、半透淡雅 (0.24 alpha) 的现代 Apple 风格浮动滚动条
+/// 滚动条样式管理器：仅使用公开 AppKit `NSScrollView.scrollerStyle = .overlay` API，
+/// 彻底移除对私有 `NSScrollerImp` 类及私有 Selector 的运行时 Method Swizzling，确保系统升级稳定性。
+@MainActor
 final class ThinScrollerConfigurator {
     static let shared = ThinScrollerConfigurator()
-    private var didConfigure = false
 
     func configureIfNeeded() {
-        guard !didConfigure else { return }
-        didConfigure = true
+        // 保持启动兼容入口；具体样式由窗口挂载后的 `applyOverlayStyle(in:)` 统一设置
+    }
 
-        // Preview 环境下跳过 ObjC runtime swizzling
-        guard ProcessInfo.processInfo.environment["XCODE_RUNNING_FOR_PREVIEWS"] != "1" else { return }
-
-        // 1. 强制全局 NSScrollView 采用现代 overlay 浮层滚动条样式（不挤压内容版面，浮动显示）
-        let sScrollerStyle = NSSelectorFromString("scrollerStyle")
-        if let method = class_getInstanceMethod(NSScrollView.self, sScrollerStyle) {
-            let block: @convention(block) (AnyObject) -> Int = { _ in
-                return NSScroller.Style.overlay.rawValue
-            }
-            method_setImplementation(method, imp_implementationWithBlock(block))
+    func applyOverlayStyle(in rootView: NSView?) {
+        guard let rootView else { return }
+        if let scrollView = rootView as? NSScrollView, scrollView.scrollerStyle != .overlay {
+            scrollView.scrollerStyle = .overlay
         }
-
-        // 2. 对 AppKit 底层所有 NSScrollerImp 类进行方法定制，使其细化、淡化
-        let classesToPatch = [
-            "NSScrollerImp",
-            "NSLegacyScrollerImp",
-            "NSOverlayScrollerImp",
-            "NSRegularLegacyScrollerImp",
-            "NSSmallLegacyScrollerImp",
-            "NSRegularOverlayScrollerImp",
-            "NSSmallOverlayScrollerImp"
-        ]
-
-        for name in classesToPatch {
-            guard let cls = NSClassFromString(name) else { continue }
-
-            // 宽度/粗细：缩减为 4.5pt 优雅细条
-            let sTrackWidth = NSSelectorFromString("trackWidth")
-            if let method = class_getInstanceMethod(cls, sTrackWidth) {
-                let block: @convention(block) (AnyObject) -> Double = { _ in return 4.5 }
-                method_setImplementation(method, imp_implementationWithBlock(block))
-            }
-
-            // 悬停/交互时扩展宽度：微扩至 6.0pt
-            let sExpanded = NSSelectorFromString("_expandedTrackWidth")
-            if let method = class_getInstanceMethod(cls, sExpanded) {
-                let block: @convention(block) (AnyObject) -> Double = { _ in return 6.0 }
-                method_setImplementation(method, imp_implementationWithBlock(block))
-            }
-
-            // 滚动滑块颜色：自动随浅色/深色主题自适应的高透淡雅色（0.24 透明度）
-            let sColor = NSSelectorFromString("_effectiveKnobColor")
-            if let method = class_getInstanceMethod(cls, sColor) {
-                let block: @convention(block) (AnyObject) -> NSColor = { _ in
-                    return NSColor.labelColor.withAlphaComponent(0.24)
-                }
-                method_setImplementation(method, imp_implementationWithBlock(block))
-            }
-
-            // 背景轨道透明度：设为 0.0，消除突兀的灰色轨道底框
-            let sSetTrackAlpha = NSSelectorFromString("setTrackAlpha:")
-            if let method = class_getInstanceMethod(cls, sSetTrackAlpha) {
-                let origIMP = method_getImplementation(method)
-                typealias SetAlphaFn = @convention(c) (AnyObject, Selector, Double) -> Void
-                let block: @convention(block) (AnyObject, Double) -> Void = { obj, _ in
-                    let function = unsafeBitCast(origIMP, to: SetAlphaFn.self)
-                    function(obj, sSetTrackAlpha, 0.0)
-                }
-                method_setImplementation(method, imp_implementationWithBlock(block))
-            }
-
-            // 滑块透明度上限：控制滑块出现时的最大透明度（淡雅半透）
-            let sSetAlpha = NSSelectorFromString("setKnobAlpha:")
-            if let method = class_getInstanceMethod(cls, sSetAlpha) {
-                let origIMP = method_getImplementation(method)
-                typealias SetAlphaFn = @convention(c) (AnyObject, Selector, Double) -> Void
-                let block: @convention(block) (AnyObject, Double) -> Void = { obj, alpha in
-                    let function = unsafeBitCast(origIMP, to: SetAlphaFn.self)
-                    function(obj, sSetAlpha, alpha * 0.45)
-                }
-                method_setImplementation(method, imp_implementationWithBlock(block))
-            }
+        for subview in rootView.subviews {
+            applyOverlayStyle(in: subview)
         }
     }
 }

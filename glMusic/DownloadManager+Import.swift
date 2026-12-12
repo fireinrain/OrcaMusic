@@ -10,6 +10,7 @@ import SwiftUI
 import AppKit
 import AVFoundation
 import UniformTypeIdentifiers
+import os
 
 extension DownloadManager {
     // MARK: - Local Song Import (本地音乐导入)
@@ -49,7 +50,9 @@ extension DownloadManager {
 
     @discardableResult
     func importLocalSongs(from urls: [URL]) async -> (imported: Int, skipped: Int, failed: Int) {
-        let audioFiles = collectAudioFiles(from: urls)
+        let audioFiles = await Task.detached(priority: .userInitiated) {
+            Self.collectAudioFiles(from: urls)
+        }.value
         guard !audioFiles.isEmpty else {
             importStatusMessage = "未发现支持的音频文件"
             Task {
@@ -64,15 +67,31 @@ extension DownloadManager {
         var skippedCount = 0
         var failedCount = 0
         var newlyImported: [DownloadedSong] = []
+        var batchFileNames = Set(downloadedSongs.map(\.fileName))
+        var batchSongIds = downloadedSongIds
+        var batchSignatures: Set<String> = Set(
+            downloadedSongs.map { "\($0.name)|\($0.artist)|\($0.durationMs / 1000)" }
+        )
 
+        let dirURL = downloadsDirectory
         for (index, fileURL) in audioFiles.enumerated() {
             importStatusMessage = "正在导入 (\(index + 1)/\(audioFiles.count)): \(fileURL.lastPathComponent)"
             let metadata = await extractMetadata(from: fileURL)
-            let result = processSingleAudioImport(fileURL: fileURL, metadata: metadata)
+            let result = await Self.processSingleAudioImportOffMain(
+                fileURL: fileURL,
+                metadata: metadata,
+                downloadsDirectory: dirURL,
+                existingFileNames: batchFileNames,
+                existingIds: batchSongIds,
+                existingSignatures: batchSignatures
+            )
             switch result {
             case .skipped:
                 skippedCount += 1
             case .imported(let song):
+                batchFileNames.insert(song.fileName)
+                batchSongIds.insert(song.id)
+                batchSignatures.insert("\(song.name)|\(song.artist)|\(song.durationMs / 1000)")
                 newlyImported.append(song)
                 importedCount += 1
             case .failed:
@@ -86,74 +105,83 @@ extension DownloadManager {
         return (importedCount, skippedCount, failedCount)
     }
 
-    private enum SingleImportResult {
+    private enum SingleImportResult: Sendable {
         case skipped
         case imported(DownloadedSong)
         case failed
     }
 
-    private func processSingleAudioImport(fileURL: URL, metadata: LocalAudioMetadata) -> SingleImportResult {
-        let safeTitle = sanitizeFileName(metadata.title)
-        let safeArtist = sanitizeFileName(metadata.artist)
-        let ext = fileURL.pathExtension.isEmpty ? "mp3" : fileURL.pathExtension.lowercased()
+    private nonisolated static func processSingleAudioImportOffMain(
+        fileURL: URL,
+        metadata: LocalAudioMetadata,
+        downloadsDirectory: URL,
+        existingFileNames: Set<String>,
+        existingIds: Set<Int>,
+        existingSignatures: Set<String>
+    ) async -> SingleImportResult {
+        await Task.detached(priority: .userInitiated) {
+            let safeTitle = sanitizeFileName(metadata.title)
+            let safeArtist = sanitizeFileName(metadata.artist)
+            let ext = fileURL.pathExtension.isEmpty ? "mp3" : fileURL.pathExtension.lowercased()
 
-        let baseIdentifier = "\(fileURL.lastPathComponent)_\(metadata.durationMs)"
-        var songId = generateLocalSongId(for: baseIdentifier)
-        let candidateFileName = "local_\(abs(songId))_\(safeTitle) - \(safeArtist).\(ext)"
+            let baseIdentifier = "\(fileURL.lastPathComponent)_\(metadata.durationMs)"
+            var songId = generateLocalSongId(for: baseIdentifier)
+            let candidateFileName = "local_\(abs(songId))_\(safeTitle) - \(safeArtist).\(ext)"
+            let sig = "\(metadata.title)|\(metadata.artist)|\(metadata.durationMs / 1000)"
 
-        if isDuplicateLocalSong(candidateFileName: candidateFileName, metadata: metadata) {
-            return .skipped
-        }
+            if existingFileNames.contains(candidateFileName) || existingSignatures.contains(sig) {
+                return .skipped
+            }
 
-        while downloadedSongIds.contains(songId) &&
-              downloadedSongs.first(where: { $0.id == songId })?.fileName != candidateFileName {
-            songId -= 1
-        }
+            while existingIds.contains(songId) {
+                songId -= 1
+            }
 
-        let audioFileName = "local_\(abs(songId))_\(safeTitle) - \(safeArtist).\(ext)"
-        let targetAudioURL = downloadsDirectory.appendingPathComponent(audioFileName)
+            let audioFileName = "local_\(abs(songId))_\(safeTitle) - \(safeArtist).\(ext)"
+            let targetAudioURL = downloadsDirectory.appendingPathComponent(audioFileName)
 
-        do {
-            try copyFileIfNeeded(from: fileURL, to: targetAudioURL)
-            let (coverFileName, coverURLString) = saveCoverData(metadata.artworkData, songId: songId)
-            let lyricFileName = saveCompanionLyric(metadata.lyricText, songId: songId, safeTitle: safeTitle)
+            do {
+                try copyFileIfNeeded(from: fileURL, to: targetAudioURL)
+                let (coverFileName, coverURLString) = saveCoverData(
+                    metadata.artworkData,
+                    songId: songId,
+                    downloadsDirectory: downloadsDirectory
+                )
+                let lyricFileName = saveCompanionLyric(
+                    metadata.lyricText,
+                    songId: songId,
+                    safeTitle: safeTitle,
+                    downloadsDirectory: downloadsDirectory
+                )
 
-            let attrs = try? FileManager.default.attributesOfItem(atPath: targetAudioURL.path)
-            let fileSize = (attrs?[.size] as? Int64) ?? 0
+                let attrs = try? FileManager.default.attributesOfItem(atPath: targetAudioURL.path)
+                let fileSize = (attrs?[.size] as? Int64) ?? 0
 
-            let downloadedSong = DownloadedSong(
-                id: songId,
-                name: metadata.title,
-                artist: metadata.artist,
-                album: metadata.album,
-                coverUrl: coverURLString,
-                durationMs: metadata.durationMs,
-                fileName: audioFileName,
-                localCoverName: coverFileName,
-                localLyricName: lyricFileName,
-                fileSize: fileSize,
-                downloadedAt: Date(),
-                isLocalImport: true
-            )
-            return .imported(downloadedSong)
-        } catch {
-            print("❌ 导入本地音频失败 (\(fileURL.lastPathComponent)): \(error)")
-            return .failed
-        }
+                let downloadedSong = DownloadedSong(
+                    id: songId,
+                    name: metadata.title,
+                    artist: metadata.artist,
+                    album: metadata.album,
+                    coverUrl: coverURLString,
+                    durationMs: metadata.durationMs,
+                    fileName: audioFileName,
+                    localCoverName: coverFileName,
+                    localLyricName: lyricFileName,
+                    fileSize: fileSize,
+                    downloadedAt: Date(),
+                    isLocalImport: true
+                )
+                return .imported(downloadedSong)
+            } catch {
+                AppLogger.download.error("导入本地音频失败 (\(fileURL.lastPathComponent, privacy: .private)): \(error.localizedDescription, privacy: .public)")
+                return .failed
+            }
+        }.value
     }
 
     // MARK: - Import Helpers
 
-    private func isDuplicateLocalSong(candidateFileName: String, metadata: LocalAudioMetadata) -> Bool {
-        downloadedSongs.contains { song in
-            song.fileName == candidateFileName ||
-            (song.name == metadata.title &&
-             song.artist == metadata.artist &&
-             abs(song.durationMs - metadata.durationMs) < 1000)
-        }
-    }
-
-    private func copyFileIfNeeded(from source: URL, to destination: URL) throws {
+    private nonisolated static func copyFileIfNeeded(from source: URL, to destination: URL) throws {
         if source.standardizedFileURL != destination.standardizedFileURL {
             if FileManager.default.fileExists(atPath: destination.path) {
                 try? FileManager.default.removeItem(at: destination)
@@ -162,15 +190,24 @@ extension DownloadManager {
         }
     }
 
-    private func saveCoverData(_ data: Data?, songId: Int) -> (String?, String?) {
+    private nonisolated static func saveCoverData(
+        _ data: Data?,
+        songId: Int,
+        downloadsDirectory: URL
+    ) -> (String?, String?) {
         guard let artworkData = data else { return (nil, nil) }
         let coverFileName = "local_\(abs(songId))_cover.jpg"
         let targetCoverURL = downloadsDirectory.appendingPathComponent(coverFileName)
-        try? artworkData.write(to: targetCoverURL)
+        try? artworkData.write(to: targetCoverURL, options: .atomic)
         return (coverFileName, targetCoverURL.absoluteString)
     }
 
-    private func saveCompanionLyric(_ lyricText: String?, songId: Int, safeTitle: String) -> String? {
+    private nonisolated static func saveCompanionLyric(
+        _ lyricText: String?,
+        songId: Int,
+        safeTitle: String,
+        downloadsDirectory: URL
+    ) -> String? {
         guard let lyric = lyricText, !lyric.isEmpty else { return nil }
         let lyricFileName = "local_\(abs(songId))_\(safeTitle).lrc"
         let targetLyricURL = downloadsDirectory.appendingPathComponent(lyricFileName)
@@ -180,11 +217,7 @@ extension DownloadManager {
 
     private func commitImportedSongs(_ newlyImported: [DownloadedSong]) {
         guard !newlyImported.isEmpty else { return }
-        for song in newlyImported {
-            downloadedSongs.removeAll(where: { $0.id == song.id || $0.fileName == song.fileName })
-            downloadedSongs.insert(song, at: 0)
-            downloadedSongIds.insert(song.id)
-        }
+        upsertDownloadedSongs(newlyImported)
         saveMetadata()
     }
 
@@ -209,7 +242,7 @@ extension DownloadManager {
 
     // MARK: - File Discovery & ID Generation
 
-    func collectAudioFiles(from urls: [URL]) -> [URL] {
+    nonisolated static func collectAudioFiles(from urls: [URL]) -> [URL] {
         let supportedExtensions: Set<String> = [
             "mp3", "m4a", "flac", "wav", "aac", "aiff", "aif", "alac", "ogg"
         ]
@@ -239,7 +272,7 @@ extension DownloadManager {
         return result
     }
 
-    func generateLocalSongId(for filename: String) -> Int {
+    nonisolated static func generateLocalSongId(for filename: String) -> Int {
         var hasherValue: UInt64 = 5381
         for byte in filename.utf8 {
             hasherValue = ((hasherValue << 5) &+ hasherValue) &+ UInt64(byte)
@@ -247,5 +280,13 @@ extension DownloadManager {
         let positive = Int(hasherValue & 0x7FFFFFFF)
         let safePositive = positive == 0 ? 1 : positive
         return -safePositive
+    }
+
+    func collectAudioFiles(from urls: [URL]) -> [URL] {
+        Self.collectAudioFiles(from: urls)
+    }
+
+    func generateLocalSongId(for filename: String) -> Int {
+        Self.generateLocalSongId(for: filename)
     }
 }

@@ -74,7 +74,9 @@ struct ArtistLinksView: View {
                 .lineLimit(1)
         } else {
             HStack(spacing: 0) {
-                ForEach(Array(validArtists.enumerated()), id: \.offset) { index, artist in
+                ForEach(validArtists.indexed(), id: \.index) { item in
+                    let index = item.index
+                    let artist = item.element
                     if index > 0 {
                         Text(" / ")
                             .font(.system(size: fontSize, weight: weight))

@@ -7,6 +7,8 @@
 
 import Foundation
 import SwiftUI
+import AppKit
+import os
 import NeteaseCloudMusicAPI
 
 struct CustomPlaylist: Identifiable, Codable, Hashable {
@@ -46,18 +48,43 @@ final class CustomPlaylistManager {
     }
     private var songIdCache: [String: Set<Int>] = [:]
     private var saveTask: Task<Void, Never>?
+    private let storageFileURL: URL
 
-    private var storageFileURL: URL {
-        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-        let appDir = appSupport.appendingPathComponent("glMusic", isDirectory: true)
-        if !FileManager.default.fileExists(atPath: appDir.path) {
-            try? FileManager.default.createDirectory(at: appDir, withIntermediateDirectories: true)
+    private convenience init() {
+        let isRunningTests = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+        let targetURL: URL
+        if isRunningTests {
+            let baseDir = FileManager.default.temporaryDirectory
+                .appendingPathComponent("glMusic_tests_\(ProcessInfo.processInfo.processIdentifier)", isDirectory: true)
+            try? FileManager.default.createDirectory(at: baseDir, withIntermediateDirectories: true)
+            targetURL = baseDir.appendingPathComponent("custom_playlists.json")
+        } else {
+            let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+            let appDir = appSupport.appendingPathComponent("glMusic", isDirectory: true)
+            if !FileManager.default.fileExists(atPath: appDir.path) {
+                try? FileManager.default.createDirectory(at: appDir, withIntermediateDirectories: true)
+            }
+            targetURL = appDir.appendingPathComponent("custom_playlists.json")
         }
-        return appDir.appendingPathComponent("custom_playlists.json")
+        self.init(storageFileURL: targetURL, loadOnInit: !isRunningTests, observeTermination: !isRunningTests)
     }
 
-    private init() {
-        loadFromDisk()
+    init(storageFileURL: URL, loadOnInit: Bool = true, observeTermination: Bool = false) {
+        self.storageFileURL = storageFileURL
+        if loadOnInit {
+            loadFromDisk()
+        }
+        if observeTermination {
+            NotificationCenter.default.addObserver(
+                forName: NSApplication.willTerminateNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.flushPendingSaveSync()
+                }
+            }
+        }
     }
 
     // MARK: - CRUD
@@ -144,14 +171,37 @@ final class CustomPlaylistManager {
         let items = self.playlists
         let fileURL = self.storageFileURL
         saveTask = Task.detached(priority: .background) {
-            guard !Task.isCancelled else { return }
             do {
-                let data = try JSONEncoder().encode(items)
-                try data.write(to: fileURL, options: .atomic)
+                try await Task.sleep(for: .milliseconds(500))
             } catch {
-                print("❌ [glMusic] 保存自建歌单失败: \(error)")
+                return
             }
+            guard !Task.isCancelled else { return }
+            Self.writePlaylists(items, to: fileURL)
         }
+    }
+
+    func flushPendingSaveSync() {
+        saveTask?.cancel()
+        saveTask = nil
+        Self.writePlaylists(playlists, to: storageFileURL)
+    }
+
+    private nonisolated static func writePlaylists(_ items: [CustomPlaylist], to fileURL: URL) {
+        do {
+            let parent = fileURL.deletingLastPathComponent()
+            if !FileManager.default.fileExists(atPath: parent.path) {
+                try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
+            }
+            let data = try JSONEncoder().encode(items)
+            try data.write(to: fileURL, options: .atomic)
+        } catch {
+            AppLogger.storage.error("保存自建歌单失败: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    func reloadFromDiskForTesting() {
+        loadFromDisk()
     }
 
     private func loadFromDisk() {
@@ -159,10 +209,18 @@ final class CustomPlaylistManager {
         guard FileManager.default.fileExists(atPath: fileURL.path) else { return }
         do {
             let data = try Data(contentsOf: fileURL)
+            guard !data.isEmpty else { return }
             let items = try JSONDecoder().decode([CustomPlaylist].self, from: data)
             self.playlists = items
         } catch {
-            print("⚠️ [glMusic] 读取自建歌单失败或文件为空: \(error)")
+            // 若持久化 JSON 损坏，先备份为 .corrupt.<timestamp>.bak，避免后续编辑悄悄覆盖原文件
+            let backupURL = fileURL.deletingLastPathComponent().appendingPathComponent(
+                "\(fileURL.lastPathComponent).corrupt.\(Int(Date().timeIntervalSince1970)).bak"
+            )
+            if !FileManager.default.fileExists(atPath: backupURL.path) {
+                try? FileManager.default.copyItem(at: fileURL, to: backupURL)
+            }
+            AppLogger.storage.warning("读取自建歌单失败（已备份损坏文件）: \(error.localizedDescription, privacy: .public)")
         }
     }
 }

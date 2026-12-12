@@ -6,6 +6,7 @@
 //
 
 import SwiftUI
+import os
 
 /// 歌单广场视图（只显示官方歌单）
 struct PlaylistSquareView: View {
@@ -335,7 +336,7 @@ struct PlaylistSquareView: View {
             self.offset += nextBatch.count
             self.hasMore = nextBatch.count >= pageSize
         } catch {
-            print("loadMorePlaylists error: \(error)")
+            AppLogger.ui.error("加载更多歌单失败: \(error.localizedDescription, privacy: .public)")
         }
 
         isLoadingMore = false
@@ -349,7 +350,7 @@ struct PlaylistSquareView: View {
                     player.playAll(songs)
                 }
             } catch {
-                print("加载歌单失败: \(error)")
+                AppLogger.ui.error("加载歌单失败: \(error.localizedDescription, privacy: .public)")
             }
         }
     }

@@ -7,7 +7,6 @@
 
 import AppKit
 import SwiftUI
-import ObjectiveC.runtime
 
 /// 状态栏动效图标管理器：支持歌曲播放时「高/中/低三频真实声学律动」与「三音符沉底大行程跳跃」轻快灵动动效
 /// 架构设计：
@@ -41,6 +40,8 @@ final class MenuBarIconManager: NSObject {
 
     private var animationTimer: Timer?
     private var lastPlaybackState: Bool = false
+    private var isDisplayAwake: Bool = true
+    private nonisolated(unsafe) var workspaceObservers: [NSObjectProtocol] = []
 
     /// 下沉到低位舞台跳跃平台的过渡进度：0.0 (居中静止) ~ 1.0 (沉落到底部舞台)
     private var sinkProgress: CGFloat = 0.0
@@ -68,6 +69,50 @@ final class MenuBarIconManager: NSObject {
         super.init()
 
         setupLayers(from: base)
+        setupWorkspaceObservers()
+    }
+
+    deinit {
+        let center = NSWorkspace.shared.notificationCenter
+        for token in workspaceObservers {
+            center.removeObserver(token)
+        }
+    }
+
+    private func setupWorkspaceObservers() {
+        let center = NSWorkspace.shared.notificationCenter
+        let sleepNames: [Notification.Name] = [
+            NSWorkspace.screensDidSleepNotification,
+            NSWorkspace.sessionDidResignActiveNotification
+        ]
+        for name in sleepNames {
+            let token = center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.isDisplayAwake = false
+                    self.stopAnimation(immediate: true)
+                }
+            }
+            workspaceObservers.append(token)
+        }
+
+        let wakeNames: [Notification.Name] = [
+            NSWorkspace.screensDidWakeNotification,
+            NSWorkspace.sessionDidBecomeActiveNotification
+        ]
+        for name in wakeNames {
+            let token = center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.isDisplayAwake = true
+                    if self.lastPlaybackState && self.isAnimationEnabled {
+                        self.targetSink = 1.0
+                        self.startAnimation()
+                    }
+                }
+            }
+            workspaceObservers.append(token)
+        }
     }
 
     /// 采用系统公开合规的 AppKit NSStatusItem 与 NSPopover 架构，
@@ -187,85 +232,69 @@ final class MenuBarIconManager: NSObject {
         }
     }
 
-    /// 启动律动动效 (30 FPS 硬件图层微秒级位移，零 SwiftUI/AutoLayout 开销)
+    /// 启动律动动效 (30 FPS 硬件图层微秒级位移，Zero-Task 同步主线程回调 + 熄屏休眠自动停表)
     private func startAnimation() {
-        guard animationTimer == nil else { return }
+        guard animationTimer == nil, isAnimationEnabled, isDisplayAwake else { return }
 
-        animationTimer = Timer.scheduledTimer(withTimeInterval: 0.033, repeats: true) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                guard let self = self else { return }
-                guard self.isAnimationEnabled else {
-                    self.stopAnimation(immediate: true)
-                    return
-                }
-
-                // 驱动音频频谱引擎单帧计算
-                AudioSpectrumManager.shared.updateLevelsForNextFrame()
-
-                // 平滑插值沉底进度
-                let sinkSpeed: CGFloat = self.lastPlaybackState ? 0.08 : 0.14
-                self.sinkProgress += (self.targetSink - self.sinkProgress) * sinkSpeed
-
-                // 若处于暂停回程阶段且已基本回升到原位，完成优雅停机
-                if !self.lastPlaybackState && self.sinkProgress < 0.02 {
-                    self.sinkProgress = 0.0
-                    self.applyOffsets(0, 0, 0)
-                    self.stopAnimationTimer()
-                    AudioSpectrumManager.shared.reset()
-                    return
-                }
-
-                // 对齐底部舞台所需的沉底位移 (在 NSStatusBarButton Flipped 坐标系中，向下沉底为正位移)
-                // 使三颗音符在静音未起跳时平齐沉降在底部 y = 17.0 pt 处 (距 18pt 容器底边留 1.0pt 边距):
-                // - 音符1 (明黄 ♩): 默认 bottom=14.0 pt，下移 +3.0 pt -> bottom 达到 17.0 pt
-                // - 音符2 (洋红 ♩): 默认 bottom=12.0 pt，下移 +5.0 pt -> bottom 达到 17.0 pt
-                // - 音符3 (靛青 ♩): 默认 bottom=14.0 pt，下移 +3.0 pt -> bottom 达到 17.0 pt
-                let floor1: CGFloat = 3.0 * self.sinkProgress
-                let floor2: CGFloat = 5.0 * self.sinkProgress
-                let floor3: CGFloat = 3.0 * self.sinkProgress
-
-                // 沉底后释放出的充沛向上弹跳行程 (在 Flipped 坐标系中，向上跃起为减小 y 值):
-                // - 音符1 (明黄 ♩): 最大弹跳 5.5 pt (重低音底鼓爆发)
-                // - 音符2 (洋红 ♩): 最大弹跳 6.5 pt (军鼓与人声主旋律爆发)
-                // - 音符3 (靛青 ♩): 最大弹跳 5.0 pt (踩镲镲片高频清脆律动)
-                let maxBounce1: CGFloat = 5.5
-                let maxBounce2: CGFloat = 6.5
-                let maxBounce3: CGFloat = 5.0
-
-                let offsetY1: CGFloat
-                let offsetY2: CGFloat
-                let offsetY3: CGFloat
-
-                if AudioSpectrumManager.shared.isAudioActive {
-                    let levels = AudioSpectrumManager.shared.currentLevels
-                    // 硬静区截断：微小回落或细微噪音截断为 0，确保平时平平稳稳地坐在底部地台，杜绝任何微幅抖动
-                    let bounce1 = levels.bass > 0.05 ? maxBounce1 * levels.bass * self.sinkProgress : 0
-                    let bounce2 = levels.mid > 0.05 ? maxBounce2 * levels.mid * self.sinkProgress : 0
-                    let bounce3 = levels.treble > 0.05 ? maxBounce3 * levels.treble * self.sinkProgress : 0
-
-                    // 向上跳跃：由底部 floor 向上弹起 (y 减小)
-                    offsetY1 = floor1 - bounce1
-                    offsetY2 = floor2 - bounce2
-                    offsetY3 = floor3 - bounce3
-                } else if self.lastPlaybackState {
-                    // 音频初始缓冲中或未捕获到音频能量：安安静静平卧在底部平台，不产生任何烦人的微晃抖动
-                    offsetY1 = floor1
-                    offsetY2 = floor2
-                    offsetY3 = floor3
-                } else {
-                    // 暂停过渡回位中
-                    offsetY1 = floor1
-                    offsetY2 = floor2
-                    offsetY3 = floor3
-                }
-
-                self.applyOffsets(offsetY1, offsetY2, offsetY3)
+        let timer = Timer(timeInterval: 0.033, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.handleAnimationFrame()
             }
         }
+        animationTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
+    }
 
-        if let timer = animationTimer {
-            RunLoop.main.add(timer, forMode: .common)
+    private func handleAnimationFrame() {
+        guard isAnimationEnabled, isDisplayAwake else {
+            stopAnimation(immediate: true)
+            return
         }
+
+        // 驱动音频频谱引擎单帧计算
+        AudioSpectrumManager.shared.updateLevelsForNextFrame()
+
+        // 平滑插值沉底进度
+        let sinkSpeed: CGFloat = lastPlaybackState ? 0.08 : 0.14
+        sinkProgress += (targetSink - sinkProgress) * sinkSpeed
+
+        // 若处于暂停回程阶段且已基本回升到原位，完成优雅停机
+        if !lastPlaybackState && sinkProgress < 0.02 {
+            sinkProgress = 0.0
+            applyOffsets(0, 0, 0)
+            stopAnimationTimer()
+            AudioSpectrumManager.shared.reset()
+            return
+        }
+
+        let floor1: CGFloat = 3.0 * sinkProgress
+        let floor2: CGFloat = 5.0 * sinkProgress
+        let floor3: CGFloat = 3.0 * sinkProgress
+
+        let maxBounce1: CGFloat = 5.5
+        let maxBounce2: CGFloat = 6.5
+        let maxBounce3: CGFloat = 5.0
+
+        let offsetY1: CGFloat
+        let offsetY2: CGFloat
+        let offsetY3: CGFloat
+
+        if AudioSpectrumManager.shared.isAudioActive {
+            let levels = AudioSpectrumManager.shared.currentLevels
+            let bounce1 = levels.bass > 0.05 ? maxBounce1 * levels.bass * sinkProgress : 0
+            let bounce2 = levels.mid > 0.05 ? maxBounce2 * levels.mid * sinkProgress : 0
+            let bounce3 = levels.treble > 0.05 ? maxBounce3 * levels.treble * sinkProgress : 0
+
+            offsetY1 = floor1 - bounce1
+            offsetY2 = floor2 - bounce2
+            offsetY3 = floor3 - bounce3
+        } else {
+            offsetY1 = floor1
+            offsetY2 = floor2
+            offsetY3 = floor3
+        }
+
+        applyOffsets(offsetY1, offsetY2, offsetY3)
     }
 
     /// 应用位移至三颗音符的硬件 CALayer

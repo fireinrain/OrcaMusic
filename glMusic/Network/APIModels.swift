@@ -9,7 +9,7 @@ import Foundation
 
 // MARK: - Safe URL & Image Helpers
 
-extension String {
+nonisolated extension String {
     /// 确保图片与网络资源使用安全 HTTPS 协议，避免 macOS 沙盒 ATS 拦截
     var httpsURL: String {
         guard hasPrefix("http://") else { return self }
@@ -22,7 +22,7 @@ extension String {
     }
 }
 
-enum SafeURLHelper {
+nonisolated enum SafeURLHelper {
     /// 从多个候选图片链接中择优选用真实图片并转为安全 HTTPS 协议
     static func chooseImage(from candidates: [String?]) -> String? {
         let valid = candidates.compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
@@ -35,7 +35,7 @@ enum SafeURLHelper {
 
 // MARK: - Song
 
-struct APISong: Codable, Identifiable, Hashable {
+nonisolated struct APISong: Codable, Identifiable, Hashable, Sendable {
     let id: Int
     let name: String
     let artists: [APIArtistBrief]?
@@ -98,7 +98,7 @@ struct APISong: Codable, Identifiable, Hashable {
     static func == (lhs: APISong, rhs: APISong) -> Bool { lhs.id == rhs.id }
 }
 
-struct APIArtistBrief: Codable, Identifiable, Hashable {
+nonisolated struct APIArtistBrief: Codable, Identifiable, Hashable, Sendable {
     let id: Int?
     let name: String?
     let picUrl: String?
@@ -109,7 +109,7 @@ struct APIArtistBrief: Codable, Identifiable, Hashable {
     }
 }
 
-struct APIAlbumBrief: Codable, Identifiable, Hashable {
+nonisolated struct APIAlbumBrief: Codable, Identifiable, Hashable, Sendable {
     let id: Int?
     let name: String?
     let picUrl: String?
@@ -121,24 +121,24 @@ struct APIAlbumBrief: Codable, Identifiable, Hashable {
 
 // MARK: - Search
 
-struct SearchResponse: Codable {
+nonisolated struct SearchResponse: Codable, Sendable {
     let result: SearchResult?
     let code: Int?
 }
 
-struct SearchResult: Codable {
+nonisolated struct SearchResult: Codable, Sendable {
     let songs: [APISong]?
     let songCount: Int?
 }
 
 // MARK: - Song URL
 
-struct SongURLResponse: Codable {
+nonisolated struct SongURLResponse: Codable, Sendable {
     let data: [SongURLData]?
     let code: Int?
 }
 
-struct SongURLData: Codable {
+nonisolated struct SongURLData: Codable, Sendable {
     let id: Int
     let url: String?
     let bitrate: Int?
@@ -154,14 +154,14 @@ struct SongURLData: Codable {
 
 // MARK: - Song Detail
 
-struct SongDetailResponse: Codable {
+nonisolated struct SongDetailResponse: Codable, Sendable {
     let songs: [APISong]?
     let code: Int?
 }
 
 // MARK: - Lyrics
 
-struct LyricResponse: Codable {
+nonisolated struct LyricResponse: Codable, Sendable {
     let lrc: LyricContent?
     let tlyric: LyricContent?
     let klyric: LyricContent?
@@ -169,7 +169,7 @@ struct LyricResponse: Codable {
     let code: Int?
 }
 
-struct LyricContent: Codable {
+nonisolated struct LyricContent: Codable, Sendable {
     let lyric: String?
 }
 

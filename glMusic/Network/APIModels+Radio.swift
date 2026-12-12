@@ -2,7 +2,7 @@ import Foundation
 
 // MARK: - DJ Radio (广播 / 电台 / 播客)
 
-struct APIDJRadio: Codable, Identifiable, Hashable {
+nonisolated struct APIDJRadio: Codable, Identifiable, Hashable, Sendable {
     let id: Int
     let name: String
     let picUrl: String?
@@ -39,7 +39,7 @@ struct APIDJRadio: Codable, Identifiable, Hashable {
     static func == (lhs: APIDJRadio, rhs: APIDJRadio) -> Bool { lhs.id == rhs.id }
 }
 
-struct APIDJHost: Codable, Identifiable, Hashable {
+nonisolated struct APIDJHost: Codable, Identifiable, Hashable, Sendable {
     let userId: Int?
     let nickname: String?
     let avatarUrl: String?
@@ -50,7 +50,7 @@ struct APIDJHost: Codable, Identifiable, Hashable {
     }
 }
 
-struct APIDJBanner: Codable, Identifiable, Hashable {
+nonisolated struct APIDJBanner: Codable, Identifiable, Hashable, Sendable {
     let targetId: Int?
     let targetType: Int?
     let pic: String?
@@ -63,19 +63,19 @@ struct APIDJBanner: Codable, Identifiable, Hashable {
     }
 }
 
-struct APIDJCategory: Codable, Identifiable, Hashable {
+nonisolated struct APIDJCategory: Codable, Identifiable, Hashable, Sendable {
     let id: Int
     let name: String
     let pic56x56Url: String?
 }
 
-struct APIDJToplistItem: Codable, Identifiable, Hashable {
+nonisolated struct APIDJToplistItem: Codable, Identifiable, Hashable, Sendable {
     let program: APIDJProgram
     let rank: Int?
     var id: Int { program.id }
 }
 
-struct APIDJProgram: Codable, Identifiable, Hashable {
+nonisolated struct APIDJProgram: Codable, Identifiable, Hashable, Sendable {
     let id: Int
     let name: String
     let coverUrl: String?
@@ -126,7 +126,7 @@ struct APIDJProgram: Codable, Identifiable, Hashable {
     static func == (lhs: APIDJProgram, rhs: APIDJProgram) -> Bool { lhs.id == rhs.id }
 }
 
-struct APIDJMainSong: Codable, Identifiable, Hashable {
+nonisolated struct APIDJMainSong: Codable, Identifiable, Hashable, Sendable {
     let id: Int
     let name: String?
     let duration: Int?
@@ -134,7 +134,7 @@ struct APIDJMainSong: Codable, Identifiable, Hashable {
     let album: APIAlbumBrief?
 }
 
-struct APIDJRadioBrief: Codable, Identifiable, Hashable {
+nonisolated struct APIDJRadioBrief: Codable, Identifiable, Hashable, Sendable {
     let id: Int?
     let name: String?
     let picUrl: String?
@@ -144,38 +144,38 @@ struct APIDJRadioBrief: Codable, Identifiable, Hashable {
     }
 }
 
-struct DJBannerResponse: Codable {
+nonisolated struct DJBannerResponse: Codable, Sendable {
     let data: [APIDJBanner]?
     let code: Int?
 }
 
-struct DJRecommendResponse: Codable {
+nonisolated struct DJRecommendResponse: Codable, Sendable {
     let djRadios: [APIDJRadio]?
     let code: Int?
 }
 
-struct DJProgramToplistResponse: Codable {
+nonisolated struct DJProgramToplistResponse: Codable, Sendable {
     let toplist: [APIDJToplistItem]?
     let code: Int?
 }
 
-struct DJCategoryResponse: Codable {
+nonisolated struct DJCategoryResponse: Codable, Sendable {
     let categories: [APIDJCategory]?
     let code: Int?
 }
 
-struct DJDetailResponse: Codable {
+nonisolated struct DJDetailResponse: Codable, Sendable {
     let data: APIDJRadio?
     let code: Int?
 }
 
-struct DJProgramResponse: Codable {
+nonisolated struct DJProgramResponse: Codable, Sendable {
     let programs: [APIDJProgram]?
     let count: Int?
     let code: Int?
 }
 
-struct DJProgramDetailResponse: Codable {
+nonisolated struct DJProgramDetailResponse: Codable, Sendable {
     let program: APIDJProgram?
     let code: Int?
 }

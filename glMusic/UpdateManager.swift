@@ -8,6 +8,8 @@
 import SwiftUI
 import Foundation
 import AppKit
+import CryptoKit
+import os
 
 // MARK: - Models
 
@@ -40,6 +42,10 @@ struct GitHubRelease: Codable, Identifiable {
     var dmgAsset: GitHubAsset? {
         assets.first { $0.name.lowercased().hasSuffix(".dmg") }
     }
+
+    var checksumsAsset: GitHubAsset? {
+        assets.first { $0.name == "SHA256SUMS.txt" }
+    }
 }
 
 struct GitHubAsset: Codable {
@@ -48,6 +54,7 @@ struct GitHubAsset: Codable {
     let size: Int
     let url: String?
     let browserDownloadUrl: String
+    let digest: String?
 
     enum CodingKeys: String, CodingKey {
         case id
@@ -55,6 +62,7 @@ struct GitHubAsset: Codable {
         case size
         case url
         case browserDownloadUrl = "browser_download_url"
+        case digest
     }
 }
 
@@ -81,6 +89,7 @@ final class UpdateManager {
 
     private let repoOwner = "golove"
     private let repoName = "glMusic"
+    private var downloadSession: URLSession?
     private var downloadTask: URLSessionDownloadTask?
     private var downloadDelegate: UpdateDownloadDelegate?
 
@@ -135,7 +144,7 @@ final class UpdateManager {
                 self.showUpToDateAlert = true
             }
         } catch {
-            print("检查更新异常: \(error)")
+            AppLogger.updater.error("检查更新异常: \(error.localizedDescription, privacy: .public)")
             if isUserInitiated {
                 self.errorMessage = String(format: "%@: %@", "检查更新失败".localized, error.localizedDescription)
             }
@@ -156,25 +165,33 @@ final class UpdateManager {
         let fileExt = isZip ? "zip" : (isDmg ? "dmg" : (URL(string: asset.name)?.pathExtension ?? "zip"))
 
         var request: URLRequest
-        if !useFallbackBrowserUrl, let assetUrlString = asset.url, let assetApiUrl = URL(string: assetUrlString) {
+        if !useFallbackBrowserUrl,
+           let assetUrlString = asset.url,
+           let assetApiUrl = URL(string: assetUrlString),
+           Self.isTrustedGitHubURL(assetApiUrl) {
             request = URLRequest(url: assetApiUrl)
             request.setValue("application/octet-stream", forHTTPHeaderField: "Accept")
         } else if !useFallbackBrowserUrl,
                   let assetId = asset.id,
                   let assetApiUrl = URL(
                       string: "https://api.github.com/repos/\(repoOwner)/\(repoName)/releases/assets/\(assetId)"
-                  ) {
+                  ),
+                  Self.isTrustedGitHubURL(assetApiUrl) {
             request = URLRequest(url: assetApiUrl)
             request.setValue("application/octet-stream", forHTTPHeaderField: "Accept")
-        } else if let browserUrl = URL(string: asset.browserDownloadUrl) {
+        } else if let browserUrl = URL(string: asset.browserDownloadUrl),
+                  Self.isTrustedGitHubURL(browserUrl) {
             request = URLRequest(url: browserUrl)
         } else {
-            errorMessage = "下载地址无效".localized
+            errorMessage = "下载地址不受信任或无效".localized
             return
         }
 
         request.setValue("glMusic/\(currentVersion)", forHTTPHeaderField: "User-Agent")
         request.timeoutInterval = 120
+
+        downloadTask?.cancel()
+        downloadSession?.invalidateAndCancel()
 
         isDownloading = true
         downloadProgress = 0.0
@@ -183,7 +200,7 @@ final class UpdateManager {
         statusMessage = "正在连接下载服务器...".localized
         errorMessage = nil
 
-        let delegate = UpdateDownloadDelegate(fileExtension: fileExt)
+        let delegate = UpdateDownloadDelegate(fileExtension: fileExt, expectedSize: Int64(asset.size))
         self.downloadDelegate = delegate
 
         delegate.onProgress = { [weak self] progress, current, total in
@@ -204,11 +221,15 @@ final class UpdateManager {
         delegate.onComplete = { [weak self] localURL, error in
             Task { @MainActor [weak self] in
                 guard let self = self else { return }
+                self.downloadSession?.finishTasksAndInvalidate()
+                self.downloadSession = nil
 
                 if let error = error {
                     // 如果使用 API 路线失败，且尚未尝试过浏览器直链，自动降级尝试浏览器路线
-                    if !useFallbackBrowserUrl, URL(string: asset.browserDownloadUrl) != nil {
-                        print("API 资产下载失败 (\(error.localizedDescription))，自动尝试备用下载路线...")
+                    if !useFallbackBrowserUrl,
+                       let fallbackURL = URL(string: asset.browserDownloadUrl),
+                       Self.isTrustedGitHubURL(fallbackURL) {
+                        AppLogger.updater.warning("API 资产下载失败，自动尝试备用下载路线: \(error.localizedDescription, privacy: .public)")
                         self.startDownloadAndInstall(useFallbackBrowserUrl: true)
                         return
                     }
@@ -224,15 +245,25 @@ final class UpdateManager {
                     return
                 }
 
-                self.statusMessage = "正在解压并准备安装...".localized
+                self.statusMessage = "正在校验并解压安装...".localized
 
+                let checksumsAsset = release.checksumsAsset
                 Task.detached(priority: .userInitiated) {
-                    await self.processAndRelaunch(downloadedFile: localURL, isZip: isZip)
+                    let expectedSHA256 = await self.resolveExpectedSHA256(
+                        for: asset,
+                        checksumsAsset: checksumsAsset
+                    )
+                    await self.processAndRelaunch(
+                        downloadedFile: localURL,
+                        isZip: isZip,
+                        expectedSHA256: expectedSHA256
+                    )
                 }
             }
         }
 
         let session = URLSession(configuration: .default, delegate: delegate, delegateQueue: nil)
+        self.downloadSession = session
         let task = session.downloadTask(with: request)
         self.downloadTask = task
         task.resume()
@@ -242,8 +273,74 @@ final class UpdateManager {
     func cancelDownload() {
         downloadTask?.cancel()
         downloadTask = nil
+        downloadSession?.invalidateAndCancel()
+        downloadSession = nil
         isDownloading = false
         statusMessage = ""
+    }
+
+    /// 仅允许来自 GitHub 官方域名的 HTTPS 更新链接
+    nonisolated static func isTrustedGitHubURL(_ url: URL) -> Bool {
+        guard url.scheme?.lowercased() == "https",
+              let host = url.host?.lowercased() else {
+            return false
+        }
+        return host == "github.com"
+            || host == "api.github.com"
+            || host == "objects.githubusercontent.com"
+            || host.hasSuffix(".githubusercontent.com")
+    }
+
+    /// 解析 SHA256SUMS.txt 中的校验值映射
+    nonisolated static func parseSHA256Sums(_ text: String) -> [String: String] {
+        var result: [String: String] = [:]
+        for rawLine in text.split(whereSeparator: \.isNewline) {
+            let line = rawLine.trimmingCharacters(in: .whitespaces)
+            guard !line.isEmpty else { continue }
+            let parts = line.split(maxSplits: 1, whereSeparator: \.isWhitespace)
+            guard parts.count == 2 else { continue }
+            let digest = String(parts[0]).lowercased()
+            guard digest.count == 64, digest.allSatisfy(\.isHexDigit) else { continue }
+            var fileName = String(parts[1]).trimmingCharacters(in: .whitespaces)
+            if fileName.hasPrefix("*") {
+                fileName.removeFirst()
+            }
+            let baseName = URL(fileURLWithPath: fileName).lastPathComponent
+            result[baseName] = digest
+        }
+        return result
+    }
+
+    /// 提取预期 SHA-256（优先读取 Release Asset digest，其次查询 SHA256SUMS.txt）
+    nonisolated static func extractSHA256Digest(from asset: GitHubAsset, checksums: [String: String]) -> String? {
+        if let rawDigest = asset.digest?.lowercased(), rawDigest.hasPrefix("sha256:") {
+            let hex = String(rawDigest.dropFirst("sha256:".count))
+            if hex.count == 64, hex.allSatisfy(\.isHexDigit) {
+                return hex
+            }
+        }
+        return checksums[asset.name]
+    }
+
+    private nonisolated func resolveExpectedSHA256(for asset: GitHubAsset, checksumsAsset: GitHubAsset?) async -> String? {
+        if let direct = Self.extractSHA256Digest(from: asset, checksums: [:]) {
+            return direct
+        }
+        guard let checksumsAsset,
+              let url = URL(string: checksumsAsset.browserDownloadUrl),
+              Self.isTrustedGitHubURL(url) else {
+            return nil
+        }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 15
+        guard let (data, response) = try? await URLSession.shared.data(for: request),
+              let httpResp = response as? HTTPURLResponse,
+              (200...299).contains(httpResp.statusCode),
+              let text = String(data: data, encoding: .utf8) else {
+            return nil
+        }
+        let map = Self.parseSHA256Sums(text)
+        return Self.extractSHA256Digest(from: asset, checksums: map)
     }
 
     private func formatBytes(_ bytes: Int64) -> String {

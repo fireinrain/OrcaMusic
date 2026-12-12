@@ -8,6 +8,8 @@ struct LyricsScrollAreaView: View {
     @State private var isUserScrolling = false
     @State private var isMouseInLyricsArea = false
     @State private var userScrollResumeTask: Task<Void, Never>?
+    @State private var initialScrollTask: Task<Void, Never>?
+    @State private var songScrollTask: Task<Void, Never>?
     @State private var lastScrollNotifyTime: TimeInterval = 0
     @State private var scrollMonitor: Any?
 
@@ -52,20 +54,23 @@ struct LyricsScrollAreaView: View {
                                     alignment: .center
                                 )
                             } else {
-                                ForEach(Array(player.lyrics.enumerated()), id: \.element.id) { index, line in
-                                    let isActive = index == player.currentLyricIndex
+                                ForEach(player.lyrics.indexed()) { item in
+                                    let isActive = item.index == player.currentLyricIndex
 
                                     LyricLineRowView(
-                                        styleManager: styleManager,
-                                        line: line,
+                                        line: item.element,
                                         isActive: isActive,
-                                        isUserScrolling: isUserScrolling,
+                                        animationMode: styleManager.animationMode,
+                                        alignment: styleManager.alignment,
+                                        fontSize: styleManager.fontSize,
+                                        isTranslationEnabled: styleManager.isTranslationEnabled,
+                                        isDepthBlurEnabled: styleManager.isDepthBlurEnabled,
                                         onSeek: {
-                                            player.seek(to: line.time)
+                                            player.seek(to: item.element.time)
                                         }
                                     )
                                     .equatable()
-                                    .id(line.id)
+                                    .id(item.element.id)
                                 }
                             }
                         }
@@ -107,14 +112,20 @@ struct LyricsScrollAreaView: View {
                     isMouseInLyricsArea = inArea
                 }
                 .onAppear {
+                    if let existingMonitor = scrollMonitor {
+                        NSEvent.removeMonitor(existingMonitor)
+                        scrollMonitor = nil
+                    }
                     scrollMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { event in
                         if isMouseInLyricsArea {
                             notifyUserScrolled(proxy: proxy)
                         }
                         return event
                     }
-                    Task { @MainActor in
+                    initialScrollTask?.cancel()
+                    initialScrollTask = Task { @MainActor in
                         try? await Task.sleep(for: .milliseconds(60))
+                        guard !Task.isCancelled else { return }
                         if player.lyrics.indices.contains(player.currentLyricIndex) {
                             let activeId = player.lyrics[player.currentLyricIndex].id
                             withAnimation(.easeInOut(duration: 0.35)) {
@@ -129,6 +140,11 @@ struct LyricsScrollAreaView: View {
                         scrollMonitor = nil
                     }
                     userScrollResumeTask?.cancel()
+                    userScrollResumeTask = nil
+                    initialScrollTask?.cancel()
+                    initialScrollTask = nil
+                    songScrollTask?.cancel()
+                    songScrollTask = nil
                 }
                 .onChange(of: player.currentLyricIndex) {
                     if !isUserScrolling && player.lyrics.indices.contains(player.currentLyricIndex) {
@@ -140,8 +156,10 @@ struct LyricsScrollAreaView: View {
                 }
                 .onChange(of: player.currentSong?.id) {
                     isUserScrolling = false
-                    Task { @MainActor in
+                    songScrollTask?.cancel()
+                    songScrollTask = Task { @MainActor in
                         try? await Task.sleep(for: .milliseconds(80))
+                        guard !Task.isCancelled else { return }
                         if player.lyrics.indices.contains(player.currentLyricIndex) {
                             let activeId = player.lyrics[player.currentLyricIndex].id
                             withAnimation(.easeInOut(duration: 0.35)) {
@@ -198,53 +216,57 @@ struct LyricsScrollAreaView: View {
 
 private struct LyricLineRowView: View, Equatable {
     @Environment(ThemeManager.self) private var themeManager
-    var styleManager: LyricsStyleManager
     let line: LyricLine
     let isActive: Bool
-    let isUserScrolling: Bool
+    let animationMode: LyricsAnimationMode
+    let alignment: LyricsAlignment
+    let fontSize: LyricsFontSize
+    let isTranslationEnabled: Bool
+    let isDepthBlurEnabled: Bool
     let onSeek: () -> Void
     @State private var isHovered = false
 
     static func == (lhs: LyricLineRowView, rhs: LyricLineRowView) -> Bool {
         lhs.line.id == rhs.line.id &&
+        lhs.line.text == rhs.line.text &&
+        lhs.line.translation == rhs.line.translation &&
         lhs.isActive == rhs.isActive &&
-        lhs.isUserScrolling == rhs.isUserScrolling &&
-        lhs.styleManager.animationMode == rhs.styleManager.animationMode &&
-        lhs.styleManager.alignment == rhs.styleManager.alignment &&
-        lhs.styleManager.fontSize == rhs.styleManager.fontSize &&
-        lhs.styleManager.isTranslationEnabled == rhs.styleManager.isTranslationEnabled &&
-        lhs.styleManager.isDepthBlurEnabled == rhs.styleManager.isDepthBlurEnabled
+        lhs.animationMode == rhs.animationMode &&
+        lhs.alignment == rhs.alignment &&
+        lhs.fontSize == rhs.fontSize &&
+        lhs.isTranslationEnabled == rhs.isTranslationEnabled &&
+        lhs.isDepthBlurEnabled == rhs.isDepthBlurEnabled
     }
 
     var body: some View {
         let font = Font.system(
-            size: isActive ? styleManager.fontSize.activeFontSize : styleManager.fontSize.inactiveFontSize,
+            size: isActive ? fontSize.activeFontSize : fontSize.inactiveFontSize,
             weight: isActive ? .bold : .medium
         )
         // 景深感知采用平滑对比度衰减 (与 Apple Music 设计一致，0 GPU 卷积滤镜损耗，且仅活跃行变化)
         let depthOpacity: Double = {
             if isActive { return 1.0 }
             if isHovered { return 0.85 }
-            return styleManager.isDepthBlurEnabled ? 0.30 : 0.45
+            return isDepthBlurEnabled ? 0.30 : 0.45
         }()
 
-        VStack(alignment: styleManager.alignment.horizontalAlignment, spacing: 4) {
-            if isActive && styleManager.animationMode == .karaoke {
+        VStack(alignment: alignment.horizontalAlignment, spacing: 4) {
+            if isActive && animationMode == .karaoke {
                 // 仅活跃行独立订阅 currentTime 扫光，99% 普通行 0 CPU 损耗
                 ActiveKaraokeLyricLineView(
                     line: line,
                     font: font,
-                    textAlignment: styleManager.alignment.textAlignment,
+                    textAlignment: alignment.textAlignment,
                     inactiveColor: isHovered ? Color.white.opacity(0.85) : Color.white.opacity(depthOpacity)
                 )
                 .scaleEffect(
                     1.025,
-                    anchor: styleManager.alignment == .center ? .center : .leading
+                    anchor: alignment == .center ? .center : .leading
                 )
             } else {
                 Text(line.text)
                     .font(font)
-                    .multilineTextAlignment(styleManager.alignment.textAlignment)
+                    .multilineTextAlignment(alignment.textAlignment)
                     .foregroundStyle(
                         isActive
                             ? AnyShapeStyle(themeManager.lyricSoftGradient)
@@ -252,19 +274,19 @@ private struct LyricLineRowView: View, Equatable {
                     )
                     .scaleEffect(
                         isActive ? 1.02 : 1.0,
-                        anchor: styleManager.alignment == .center ? .center : .leading
+                        anchor: alignment == .center ? .center : .leading
                     )
             }
 
-            if styleManager.isTranslationEnabled, let trans = line.translation, !trans.isEmpty {
+            if isTranslationEnabled, let trans = line.translation, !trans.isEmpty {
                 Text(trans)
                     .font(.system(
                         size: isActive
-                            ? styleManager.fontSize.activeTranslationSize
-                            : styleManager.fontSize.inactiveTranslationSize,
+                            ? fontSize.activeTranslationSize
+                            : fontSize.inactiveTranslationSize,
                         weight: .medium
                     ))
-                    .multilineTextAlignment(styleManager.alignment.textAlignment)
+                    .multilineTextAlignment(alignment.textAlignment)
                     .foregroundStyle(
                         isActive
                             ? Color.white.opacity(0.85)
@@ -272,10 +294,10 @@ private struct LyricLineRowView: View, Equatable {
                     )
             }
         }
-        .frame(maxWidth: .infinity, alignment: styleManager.alignment.frameAlignment)
+        .frame(maxWidth: .infinity, alignment: alignment.frameAlignment)
         .contentShape(Rectangle())
         .onHover { isHovering in
-            if !isUserScrolling && isHovered != isHovering {
+            if isHovered != isHovering {
                 isHovered = isHovering
             }
         }

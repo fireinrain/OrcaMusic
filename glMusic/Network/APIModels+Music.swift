@@ -2,13 +2,13 @@ import Foundation
 
 // MARK: - Playlist
 
-struct APIAvatarDetail: Codable, Hashable {
+nonisolated struct APIAvatarDetail: Codable, Hashable, Sendable {
     let userType: Int?
     let identityLevel: Int?
     let identityIconUrl: String?
 }
 
-struct APIPlaylistCreator: Codable, Hashable {
+nonisolated struct APIPlaylistCreator: Codable, Hashable, Sendable {
     let userId: Int?
     let userType: Int?
     let nickname: String?
@@ -35,7 +35,7 @@ struct APIPlaylistCreator: Codable, Hashable {
     }
 }
 
-struct APIPlaylist: Codable, Identifiable, Hashable {
+nonisolated struct APIPlaylist: Codable, Identifiable, Hashable, Sendable {
     let id: Int
     let name: String
     let coverImgUrl: String?
@@ -63,7 +63,7 @@ struct APIPlaylist: Codable, Identifiable, Hashable {
     static func == (lhs: APIPlaylist, rhs: APIPlaylist) -> Bool { lhs.id == rhs.id }
 }
 
-struct TopPlaylistResponse: Codable {
+nonisolated struct TopPlaylistResponse: Codable, Sendable {
     let playlists: [APIPlaylist]?
     let total: Int?
     let more: Bool?
@@ -71,7 +71,7 @@ struct TopPlaylistResponse: Codable {
     let code: Int?
 }
 
-struct APIPlaylistTag: Codable, Identifiable, Hashable {
+nonisolated struct APIPlaylistTag: Codable, Identifiable, Hashable, Sendable {
     let id: Int
     let name: String
     let category: Int?
@@ -79,34 +79,34 @@ struct APIPlaylistTag: Codable, Identifiable, Hashable {
     let position: Int?
 }
 
-struct PlaylistHotTagsResponse: Codable {
+nonisolated struct PlaylistHotTagsResponse: Codable, Sendable {
     let tags: [APIPlaylistTag]?
     let code: Int?
 }
 
-struct PersonalizedResponse: Codable {
+nonisolated struct PersonalizedResponse: Codable, Sendable {
     let result: [APIPlaylist]?
     let code: Int?
 }
 
-struct PlaylistTracksResponse: Codable {
+nonisolated struct PlaylistTracksResponse: Codable, Sendable {
     let songs: [APISong]?
     let code: Int?
 }
 
-struct PlaylistDetailFullResponse: Codable {
+nonisolated struct PlaylistDetailFullResponse: Codable, Sendable {
     let playlist: APIPlaylist?
     let code: Int?
 }
 
 // MARK: - Personalized New Song
 
-struct PersonalizedNewSongResponse: Codable {
+nonisolated struct PersonalizedNewSongResponse: Codable, Sendable {
     let result: [NewSongWrapper]?
     let code: Int?
 }
 
-struct NewSongWrapper: Codable, Identifiable {
+nonisolated struct NewSongWrapper: Codable, Identifiable, Sendable {
     let id: Int
     let name: String?
     let song: APISong?
@@ -130,12 +130,12 @@ struct NewSongWrapper: Codable, Identifiable {
 
 // MARK: - Banner
 
-struct BannerResponse: Codable {
+nonisolated struct BannerResponse: Codable, Sendable {
     let banners: [APIBanner]?
     let code: Int?
 }
 
-struct APIBanner: Codable, Identifiable {
+nonisolated struct APIBanner: Codable, Identifiable, Sendable {
     let imageUrl: String
     let bigImageUrl: String?
     let targetId: Int?
@@ -147,12 +147,12 @@ struct APIBanner: Codable, Identifiable {
 
 // MARK: - Artist
 
-struct TopArtistsResponse: Codable {
+nonisolated struct TopArtistsResponse: Codable, Sendable {
     let artists: [APIArtistDetail]?
     let code: Int?
 }
 
-struct APIArtistDetail: Codable, Identifiable, Hashable {
+nonisolated struct APIArtistDetail: Codable, Identifiable, Hashable, Sendable {
     let id: Int
     let name: String
     let picUrl: String?
@@ -176,7 +176,7 @@ struct APIArtistDetail: Codable, Identifiable, Hashable {
 
 // MARK: - Album
 
-struct APIAlbumDetail: Codable, Identifiable, Hashable {
+nonisolated struct APIAlbumDetail: Codable, Identifiable, Hashable, Sendable {
     let id: Int
     let name: String
     let picUrl: String?
@@ -218,12 +218,12 @@ struct APIAlbumDetail: Codable, Identifiable, Hashable {
     static func == (lhs: APIAlbumDetail, rhs: APIAlbumDetail) -> Bool { lhs.id == rhs.id }
 }
 
-struct NewAlbumsResponse: Codable {
+nonisolated struct NewAlbumsResponse: Codable, Sendable {
     let albums: [APIAlbumDetail]?
     let code: Int?
 }
 
-struct AlbumDetailResponse: Codable {
+nonisolated struct AlbumDetailResponse: Codable, Sendable {
     let album: APIAlbumDetail?
     let songs: [APISong]?
     let code: Int?
@@ -231,36 +231,36 @@ struct AlbumDetailResponse: Codable {
 
 // MARK: - Artist Detail & Albums
 
-struct ArtistDetailResponse: Codable {
+nonisolated struct ArtistDetailResponse: Codable, Sendable {
     let artist: APIArtistDetail?
     let hotSongs: [APISong]?
     let code: Int?
 }
 
-struct ArtistAlbumResponse: Codable {
+nonisolated struct ArtistAlbumResponse: Codable, Sendable {
     let hotAlbums: [APIAlbumDetail]?
     let code: Int?
 }
 
 // MARK: - Daily Recommend Songs
 
-struct DailySongsResponse: Codable {
+nonisolated struct DailySongsResponse: Codable, Sendable {
     let data: DailySongsData?
     let code: Int?
 }
 
-struct DailySongsData: Codable {
+nonisolated struct DailySongsData: Codable, Sendable {
     let dailySongs: [APISong]?
 }
 
 // MARK: - Like
 
-struct LikeListResponse: Codable {
+nonisolated struct LikeListResponse: Codable, Sendable {
     let ids: [Int]?
     let code: Int?
 }
 
-struct BaseAPIResponse: Codable {
+nonisolated struct BaseAPIResponse: Codable, Sendable {
     let code: Int?
     let message: String?
 }

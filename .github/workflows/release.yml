@@ -10,8 +10,27 @@ permissions:
   contents: write
 
 jobs:
+  test:
+    name: Run Tests
+    runs-on: xcode-27
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Run Unit Tests
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project glMusic.xcodeproj \
+            -scheme glMusic \
+            -destination 'platform=macOS' \
+            -onlyUsePackageVersionsFromResolvedFile \
+            test
+
   release:
     name: Build and Release glMusic
+    needs: test
     runs-on: xcode-27
 
     steps:
@@ -35,6 +54,7 @@ jobs:
             -configuration Release \
             -destination 'generic/platform=macOS' \
             -derivedDataPath "$RUNNER_TEMP/glMusic-derived" \
+            -onlyUsePackageVersionsFromResolvedFile \
             MARKETING_VERSION="$VERSION" \
             CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" \
             CODE_SIGNING_ALLOWED=NO \
@@ -50,8 +70,8 @@ jobs:
 
           test -d "$APP_PATH"
 
-          # 自动进行 macOS Ad-hoc 自签名，赋予完整的结构性有效签名
-          codesign --force --deep --sign - "$APP_PATH"
+          # 自动进行 macOS Ad-hoc 自签名，赋予完整的结构性有效签名并保留 Hardened Runtime 与权限声明
+          codesign --force --deep --sign - --options runtime --entitlements glMusic/glMusic.entitlements "$APP_PATH"
           codesign --verify --deep --strict "$APP_PATH"
 
           mkdir -p "$DIST" "$STAGE"
@@ -77,8 +97,12 @@ jobs:
           test -s "$DIST/glMusic.dmg"
           diskutil image info "$DIST/glMusic.dmg"
 
+          # 生成发布包 SHA-256 校验清单供客户端更新器核验
+          (cd "$DIST" && shasum -a 256 glMusic.zip glMusic.dmg > SHA256SUMS.txt)
+
           # 输出构建产物文件信息
-          ls -lh "$DIST/glMusic.zip" "$DIST/glMusic.dmg"
+          ls -lh "$DIST/glMusic.zip" "$DIST/glMusic.dmg" "$DIST/SHA256SUMS.txt"
+          cat "$DIST/SHA256SUMS.txt"
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
@@ -87,3 +111,4 @@ jobs:
           files: |
             ${{ runner.temp }}/glMusic-dist/glMusic.zip
             ${{ runner.temp }}/glMusic-dist/glMusic.dmg
+            ${{ runner.temp }}/glMusic-dist/SHA256SUMS.txt

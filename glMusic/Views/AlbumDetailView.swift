@@ -6,12 +6,11 @@
 //
 
 import SwiftUI
+import os
 
 struct AlbumDetailView: View {
     let albumId: Int
-    var onBack: (() -> Void)? = {
-        print("press back")
-    }
+    var onBack: (() -> Void)?
     @Environment(PlayerManager.self) private var player
     @Environment(ThemeManager.self) private var themeManager
 
@@ -241,7 +240,7 @@ struct AlbumDetailView: View {
             album = res.album
             songs = res.songs ?? []
         } catch {
-            print("加载专辑失败: \(error)")
+            AppLogger.ui.error("加载专辑失败: \(error.localizedDescription, privacy: .public)")
         }
         isLoading = false
     }

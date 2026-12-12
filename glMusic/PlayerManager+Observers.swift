@@ -24,43 +24,63 @@ extension PlayerManager {
     }
 
     func fetchArtwork(for song: APISong, sessionId: UUID) {
-        // 1. 优先检查本地封面 (已下载歌曲或本地导入歌曲)
-        if let localCoverURL = DownloadManager.shared.localCoverURL(for: song.id),
-           let nsImage = NSImage(contentsOf: localCoverURL) {
-            applyArtwork(nsImage, for: song, sessionId: sessionId)
+        // 1. 优先检查本地封面 (后台线程解码 Sendable CGImage + 模糊缩略图，零主线程同步解码)
+        if let localCoverURL = DownloadManager.shared.localCoverURL(for: song.id) {
+            Task.detached(priority: .userInitiated) { [weak self] in
+                guard let cgImage = downsample(url: localCoverURL, maxPixelSize: 1024) else {
+                    await MainActor.run { [weak self] in
+                        guard let self, self.currentSessionId == sessionId else { return }
+                        self.fetchRemoteArtwork(for: song, sessionId: sessionId)
+                    }
+                    return
+                }
+                let blurredCG = NowPlayingService.generateBlurredCGImage(from: cgImage)
+                await MainActor.run { [weak self] in
+                    guard let self, self.currentSessionId == sessionId else { return }
+                    self.applyArtwork(cgImage: cgImage, blurredCG: blurredCG, sessionId: sessionId)
+                }
+            }
             return
         }
 
-        // 2. 本地不存在，异步拉取网络封面
+        fetchRemoteArtwork(for: song, sessionId: sessionId)
+    }
+
+    private func fetchRemoteArtwork(for song: APISong, sessionId: UUID) {
         guard let coverUrl = song.coverUrl, let url = URL(string: coverUrl) else {
             if self.currentSessionId == sessionId {
                 self.currentArtwork = nil
                 self.currentBlurredArtwork = nil
+                NowPlayingService.shared.clearArtwork()
             }
             return
         }
-        Task { [weak self] in
+        Task.detached(priority: .userInitiated) { [weak self] in
             guard let (data, _) = try? await URLSession.shared.data(from: url),
-                  let nsImage = NSImage(data: data) else { return }
+                  let cgImage = downsample(data: data, maxPixelSize: 1024) else { return }
+            let blurredCG = NowPlayingService.generateBlurredCGImage(from: cgImage)
             await MainActor.run { [weak self] in
-                guard let self = self, self.currentSessionId == sessionId else { return }
-                self.applyArtwork(nsImage, for: song, sessionId: sessionId)
+                guard let self, self.currentSessionId == sessionId else { return }
+                self.applyArtwork(cgImage: cgImage, blurredCG: blurredCG, sessionId: sessionId)
             }
         }
     }
 
-    func applyArtwork(_ nsImage: NSImage, for song: APISong, sessionId: UUID) {
+    func applyArtwork(cgImage: CGImage, blurredCG: CGImage?, sessionId: UUID) {
         guard self.currentSessionId == sessionId else { return }
+        let nsImage = NSImage(
+            cgImage: cgImage,
+            size: NSSize(width: cgImage.width, height: cgImage.height)
+        )
         self.currentArtwork = nsImage
         NowPlayingService.shared.setArtwork(nsImage)
-
-        // 异步预生成高斯模糊背景小图
-        Task.detached(priority: .userInitiated) { [weak self] in
-            let blurred = NowPlayingService.generateBlurredArtwork(from: nsImage)
-            await MainActor.run { [weak self] in
-                guard let self = self, self.currentSessionId == sessionId else { return }
-                self.currentBlurredArtwork = blurred
-            }
+        if let blurredCG {
+            self.currentBlurredArtwork = NSImage(
+                cgImage: blurredCG,
+                size: NSSize(width: 140.0, height: 140.0)
+            )
+        } else {
+            self.currentBlurredArtwork = nil
         }
     }
 
@@ -77,10 +97,15 @@ extension PlayerManager {
 
     // MARK: - Observers
 
-    /// 动态调节时间监听器刷新率：歌词处于可见状态（全屏歌词、桌面歌词或私人FM）时使用 30Hz (~33ms)，
-    /// 普通主界面静置后台播放时直接降为 4Hz (250ms)，消除 80% 线程上下文切换与无效重排
+    private var isLyricsTimingActive: Bool {
+        let isMainContentVisible = isMainWindowVisible && (isShowingLyrics || isPersonalFMViewVisible)
+        return isMainContentVisible || DesktopLyricsManager.shared.isShowing
+    }
+
+    /// 动态调节时间监听器刷新率：主窗口可见且展示全屏歌词/私人FM，或桌面歌词悬浮窗显示时使用 30Hz (~33ms)，
+    /// 切走页面、最小化/遮挡或后台静置播放时自动降频为 4Hz (250ms)，显著降低空闲能耗
     func updateTimeObserverFrequencyIfNeeded() {
-        let isLyricsActive = isShowingLyrics || DesktopLyricsManager.shared.isShowing || isPersonalFM
+        let isLyricsActive = isLyricsTimingActive
         let targetTimescale: Int32 = isLyricsActive ? 30 : 4
         if currentTimeObserverTimescale != targetTimescale || timeObserver == nil {
             currentTimeObserverTimescale = targetTimescale
@@ -94,7 +119,7 @@ extension PlayerManager {
             timeObserver = nil
         }
 
-        let isLyricsActive = isShowingLyrics || DesktopLyricsManager.shared.isShowing || isPersonalFM
+        let isLyricsActive = isLyricsTimingActive
         let targetTimescale: Int32 = isLyricsActive ? 30 : 4
         currentTimeObserverTimescale = targetTimescale
 
@@ -165,11 +190,17 @@ extension PlayerManager {
     }
 
     func setupEndObserver() {
-        NotificationCenter.default.addObserver(
+        if let existing = endObserverToken {
+            NotificationCenter.default.removeObserver(existing)
+            endObserverToken = nil
+        }
+
+        endObserverToken = NotificationCenter.default.addObserver(
             forName: AVPlayerItem.didPlayToEndTimeNotification,
             object: nil,
             queue: .main
         ) { [weak self] notification in
+            let endedItemID = (notification.object as? AVPlayerItem).map(ObjectIdentifier.init)
             MainActor.assumeIsolated {
                 guard let self else { return }
 
@@ -185,9 +216,9 @@ extension PlayerManager {
                 }
 
                 // 2. 仅响应当前正在播放的 item 的结束通知
-                if let item = notification.object as? AVPlayerItem,
+                if let endedItemID,
                    let currentItem = self.player.currentItem,
-                   item != currentItem {
+                   endedItemID != ObjectIdentifier(currentItem) {
                     return
                 }
 
@@ -200,6 +231,8 @@ extension PlayerManager {
                 switch self.repeatMode {
                 case .one:
                     self.currentTime = 0
+                    self.currentSecond = 0
+                    self.sliderProgress = 0
                     self.currentLyricIndex = 0
                     self.player.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
                         Task { @MainActor [weak self] in
@@ -220,6 +253,8 @@ extension PlayerManager {
                     } else {
                         self.isPlaying = false
                         self.currentTime = 0
+                        self.currentSecond = 0
+                        self.sliderProgress = 0
                         self.currentLyricIndex = 0
                         self.player.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero)
                         self.updateNowPlaying()

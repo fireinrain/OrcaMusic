@@ -12,8 +12,9 @@ struct DownloadedSongRow: View {
 
     let song: DownloadedSong
     let index: Int
-    let isHovered: Bool
     let onPlay: () -> Void
+
+    @State private var isHovered = false
 
     var body: some View {
         let isPlaying = player.currentSong?.id == song.id
@@ -136,6 +137,11 @@ struct DownloadedSongRow: View {
         .frame(height: 48)
         .background(isHovered ? Color.primary.opacity(0.04) : .clear)
         .contentShape(Rectangle())
+        .onHover { hovering in
+            if isHovered != hovering {
+                isHovered = hovering
+            }
+        }
         .contextMenu {
             Button {
                 onPlay()

@@ -1,28 +1,11 @@
 import Foundation
 import Accelerate
-import os.lock
 
 // MARK: - AudioSpectrumManager Analysis & Physics
 
 extension AudioSpectrumManager {
     func performSpectrumAnalysis() {
-        var shouldAnalyze = false
-        var sampleRate: Double = 44100.0
-
-        os_unfair_lock_lock(&sampleBufferLock)
-        if hasNewSamples {
-            sampleBuffer.withUnsafeBufferPointer { src in
-                localSamplesBuffer.withUnsafeMutableBufferPointer { dest in
-                    dest.baseAddress!.update(from: src.baseAddress!, count: fftSize)
-                }
-            }
-            sampleRate = currentTapFormat.sampleRate
-            hasNewSamples = false
-            shouldAnalyze = true
-        }
-        os_unfair_lock_unlock(&sampleBufferLock)
-
-        guard shouldAnalyze else {
+        guard let sampleRate = tapBuffer.copyLatestSamples(into: &localSamplesBuffer) else {
             // 无新数据输入时，阻尼衰减回落
             decayLevels()
             return
@@ -193,12 +176,7 @@ extension AudioSpectrumManager {
 
     /// 播放暂停或切歌时归零重置（保留 activeTapID，确保暂停后继续播放同一首歌时无需重新挂载 Tap 即可恢复频谱律动）
     func reset() {
-        os_unfair_lock_lock(&sampleBufferLock)
-        hasNewSamples = false
-        sampleBuffer.withUnsafeMutableBufferPointer { buf in
-            buf.baseAddress?.initialize(repeating: 0, count: buf.count)
-        }
-        os_unfair_lock_unlock(&sampleBufferLock)
+        tapBuffer.resetSamples()
         smoothedBass = 0
         smoothedMid = 0
         smoothedTreble = 0

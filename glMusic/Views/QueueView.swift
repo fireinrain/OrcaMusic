@@ -29,7 +29,6 @@ struct QueueView: View {
 
     @State private var selectedTab: QueueTab = .queue
     @State private var historyManager = HistoryManager.shared
-    @State private var hoveredSongId: Int?
     @State private var draggingSongId: Int?
     @State private var dropTargetSongId: Int?
 
@@ -151,10 +150,8 @@ struct QueueView: View {
                         QueueRowView(
                             song: item.element,
                             index: item.index,
-                            isHovered: hoveredSongId == item.element.id,
                             isDragging: draggingSongId == item.element.id,
                             isDropTarget: dropTargetSongId == item.element.id && draggingSongId != item.element.id,
-                            onHover: { isHovered in hoveredSongId = isHovered ? item.element.id : nil },
                             onDragStarted: { draggingSongId = item.element.id },
                             onDragEnded: {
                                 draggingSongId = nil
@@ -202,8 +199,6 @@ struct QueueView: View {
                         ForEach(historyManager.historyItems) { item in
                             QueueHistoryRowView(
                                 item: item,
-                                isHovered: hoveredSongId == item.song.id,
-                                onHover: { isHovered in hoveredSongId = isHovered ? item.song.id : nil },
                                 onRemove: {
                                     historyManager.remove(item: item)
                                 }

@@ -6,6 +6,7 @@
 //
 
 import SwiftUI
+import os
 
 struct SongsView: View {
     @Environment(PlayerManager.self) private var player
@@ -83,7 +84,7 @@ struct SongsView: View {
                 songs = try await NetworkManager.shared.playlistTracks(id: first.id, limit: 50)
             }
         } catch {
-            print("SongsView error: \(error)")
+            AppLogger.ui.error("SongsView 加载失败: \(error.localizedDescription, privacy: .public)")
         }
         isLoading = false
     }

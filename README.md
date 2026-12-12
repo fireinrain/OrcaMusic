@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Release-v0.4.3-0071e3?style=flat-square" alt="Version" />
+  <img src="https://img.shields.io/badge/Release-v0.4.4-0071e3?style=flat-square" alt="Version" />
   <img src="https://img.shields.io/badge/Platform-macOS%2015.0%2B-black?style=flat-square&logo=apple" alt="Platform" />
   <img src="https://img.shields.io/badge/Language-Swift%205%20%2F%206-F05138?style=flat-square&logo=swift" alt="Language" />
   <img src="https://img.shields.io/badge/Framework-SwiftUI%20%2F%20Observation-0071e3?style=flat-square" alt="Framework" />
@@ -277,8 +277,8 @@ glMusic/
 ## 🚀 快速上手与本地运行
 
 ### 环境要求
-- **macOS**：推荐 **macOS 15.0 (Sequoia)** 及以上；最低支持 **macOS 14.0 (Sonoma)** (全面支持 Apple Silicon 与 Intel 架构)。
-  > **⚠️ 系统兼容性说明**：本项目核心状态层全面基于 Swift 现代响应式 **Observation 框架 (`@Observable` / `@Bindable`)** 与现代 SwiftUI 管线构建，**不支持 macOS 13 (Ventura) 及更早版本**。
+- **macOS**：最低支持 **macOS 15.0 (Sequoia)** 及以上版本 (全面支持 Apple Silicon 与 Intel 架构)。
+  > **⚠️ 系统兼容性说明**：本项目面向 **macOS 15.0+** 现代原生架构构建，深度依赖 `@Observable` / `@Bindable`、`.containerBackground(.thinMaterial, for: .window)`、`.toolbarBackground(.hidden, for: .windowToolbar)` 与 Metal 流体网格等系统特性，**不支持 macOS 14 及更早版本**。
 - **Xcode**：Xcode 16.0 或更高版本 (Swift 5.10 / Swift 6)
 - **后端服务**：**无需配置任何外部服务**（内置 Swift 原生 SDK 直连网易云，彻底脱离 Node.js / Docker）
 
@@ -313,9 +313,9 @@ xcodebuild -project glMusic.xcodeproj -scheme glMusic -destination 'platform=mac
 
 ## ⚠️ 常见问题排查 (FAQ)
 
-### 是否支持 macOS 13 (Ventura) 或更早系统？
+### 是否支持 macOS 14 (Sonoma) 或更早系统？
 **不支持。**  
-glMusic 全面采用 Swift 现代原生架构开发，状态管理层深度依赖 Apple 在 macOS 14.0+ 引入的 **Observation 框架 (`@Observable`, `@Bindable`)**，并在 UI 层使用了多项现代 SwiftUI 特性（如 `.onChange(of:initial:_:)`、`.symbolEffect`、`.scrollTargetLayout`、`.onKeyPress` 等）。macOS 13 缺少底层运行时支持，因此无法向下兼容。推荐在 **macOS 14 (Sonoma)** 或 **macOS 15 (Sequoia)** 上运行。
+glMusic 构建目标与最低部署版本已统一为 **macOS 15.0 (Sequoia)**，UI 与窗口管线深度使用了 macOS 15 原生特性（如 `.containerBackground(.thinMaterial, for: .window)`、`.toolbarBackground(.hidden, for: .windowToolbar)` 等），旧系统缺少相应运行时支持，因此无法向下兼容。请在 **macOS 15.0 (Sequoia)** 及以上版本运行。
 
 ### 安装后 macOS 提示「文件已损坏，无法打开」？
 由于 macOS Gatekeeper 安全机制，从第三方渠道下载未经过 Apple 公证签名的发布包可能被系统隔离。请在终端执行以下命令解除安全隔离限制：
@@ -326,6 +326,20 @@ sudo xattr -dr com.apple.quarantine /Applications/glMusic.app
 ---
 
 ## 📝 更新日志 (Release Notes)
+
+### [v0.4.4] - 2026-12-13
+#### 🛡️ 全链路安全加固、严格并发零警告闭环与性能深度治理
+- **🔐 自动更新与账号会话安全加固**：
+  - `UpdateManager` 强制执行 GitHub 可信域名白名单、严格 `com.golove.glMusic` Bundle ID 全等校验、`SHA256SUMS.txt` 摘要核验、Team ID 校验与进程异常防护；Release CI 补充 `--options runtime --entitlements` 签名参数并输出 SHA-256 校验清单。
+  - 修复退出登录无法清理 `NCMClient` 内存 Cookie 的残留漏洞，优化 `KeychainHelper` 原子更新策略。
+- **🎧 播放状态机、流缓存与实时音频并发安全**：
+  - `StreamingCacheManager` 按音质分键隔离缓存并修复任务取消竞态；`PlayerManager` 修复随机切歌预加载一致性、`preloadedLyrics` 时序、交叉渐变状态切换与 `NotificationCenter` 观察者生命周期。
+  - 抽离 `nonisolated` + `OSAllocatedUnfairLock` 保护的 `AudioTapBuffer` 与硬件监听锁箱，全面消除 CoreAudio 实时线程与 `@MainActor` 隔离冲突；全工程开启 **`SWIFT_STRICT_CONCURRENCY = complete`** 保持 **0 编译警告**。
+- **⚡️ 渲染零无效重排、缓存闭环与节能优化**：
+  - 修复 SwiftUI 列表下载状态离散订阅、`LyricLineRowView` 按值 `Equatable` 隔离、`IndexedCollection` 零堆替换与行内独立悬停状态；移除私有 `NSScrollerImp` runtime swizzling，改用公开 AppKit Overlay API。
+  - 打通 `APICache`（编译期 `Sendable + Codable` 修复 L2 磁盘恢复、串行写盘、单飞去重与错误码过滤）、`ThumbnailDiskCache`（200 MB LRU 上限）与后台 `CGImage` 硬解；补充 30Hz 定时器按窗口可见性自动降频（4Hz）与熄屏休眠停表；持久化队列引入 500ms 防抖与损坏备份。
+- **🧪 工程化与 CI 门禁体系**：
+  - 统一接入隐私脱敏 `AppLogger`（`os.Logger`），固定 `NeteaseCloudMusicAPI-Swift` 依赖版本，新增 GitHub Actions PR/发布测试门禁 `.github/workflows/ci.yml`，隔离单元测试沙盒并扩充至 **50 项全绿单元测试**；规范化应用图标与菜单栏图标资源命名。
 
 ### [v0.4.3] - 2026-12-02
 #### 🎧 状态栏真实声学三频律动修复与全链路稳定性治理

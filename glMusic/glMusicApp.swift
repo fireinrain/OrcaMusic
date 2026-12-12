@@ -6,6 +6,7 @@
 //  Created by go love on 9/25/26.
 
 import SwiftUI
+import os
 @main
 struct GlMusicApp: App {
     @State private var playerManager = PlayerManager()
@@ -30,20 +31,33 @@ struct GlMusicApp: App {
     }
 
     init() {
-        // Preview 环境下跳过重型初始化，避免 30s 超时
-        guard ProcessInfo.processInfo.environment["XCODE_RUNNING_FOR_PREVIEWS"] != "1" else { return }
+        // Preview 或单元测试宿主环境下跳过重型初始化与自动监控，保持启动/测试隔离
+        let isPreview = ProcessInfo.processInfo.environment["XCODE_RUNNING_FOR_PREVIEWS"] == "1"
+        let isRunningTests = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+        guard !isPreview else { return }
         ThinScrollerConfigurator.shared.configureIfNeeded()
-        setupURLCache()
-        PerformanceMetricsManager.shared.startMonitoring()
+        setupURLCache(isRunningTests: isRunningTests)
+        if !isRunningTests {
+            PerformanceMetricsManager.shared.startMonitoring()
+        }
     }
 
-    private func setupURLCache() {
+    private func setupURLCache(isRunningTests: Bool) {
         let memoryCapacity = 64 * 1024 * 1024  // 64 MB RAM 高频图片与封面极速缓存
         let diskCapacity = 300 * 1024 * 1024   // 300 MB 磁盘持久缓存
+        let cacheDirectory: URL?
+        if isRunningTests {
+            cacheDirectory = FileManager.default.temporaryDirectory
+                .appendingPathComponent("glMusic_tests_\(ProcessInfo.processInfo.processIdentifier)", isDirectory: true)
+                .appendingPathComponent("glmusic_image_cache", isDirectory: true)
+        } else {
+            cacheDirectory = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
+                .appendingPathComponent("glmusic_image_cache", isDirectory: true)
+        }
         let cache = URLCache(
             memoryCapacity: memoryCapacity,
             diskCapacity: diskCapacity,
-            diskPath: "glmusic_image_cache"
+            directory: cacheDirectory
         )
         URLCache.shared = cache
     }
@@ -229,13 +243,14 @@ struct GlMusicApp: App {
 
     /// 如果未登录，自动注册游客获取基础 Cookie，避免接口 400 错误
     private func ensureBasicCookie() async {
-        guard ProcessInfo.processInfo.environment["XCODE_RUNNING_FOR_PREVIEWS"] != "1" else { return }
+        guard ProcessInfo.processInfo.environment["XCODE_RUNNING_FOR_PREVIEWS"] != "1",
+              ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
         guard !NetworkManager.shared.isLoggedIn else { return }
         do {
             try await NetworkManager.shared.registerAnonymous()
-            print("✅ 游客登录成功，已获取基础 Cookie")
+            AppLogger.network.debug("游客登录成功，已获取基础 Cookie")
         } catch {
-            print("⚠️ 游客登录失败: \(error)（部分接口可能无法正常使用）")
+            AppLogger.network.warning("游客登录失败: \(error.localizedDescription, privacy: .public)")
         }
     }
 }

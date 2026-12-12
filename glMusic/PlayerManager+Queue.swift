@@ -6,6 +6,8 @@
 //
 
 import SwiftUI
+import AVFoundation
+import os
 import NeteaseCloudMusicAPI
 
 extension PlayerManager {
@@ -38,7 +40,7 @@ extension PlayerManager {
                     }
                 }
             } catch {
-                print("点赞操作失败: \(error)")
+                AppLogger.playback.error("点赞操作失败 (songId=\(song.id)): \(error.localizedDescription, privacy: .public)")
                 await MainActor.run {
                     if currentlyLiked {
                         self.likedSongIds.insert(song.id)
@@ -55,7 +57,7 @@ extension PlayerManager {
             let ids = try await NetworkManager.shared.likeList(uid: uid)
             likedSongIds = Set(ids)
         } catch {
-            print("加载喜欢列表失败: \(error)")
+            AppLogger.playback.error("加载喜欢列表失败: \(error.localizedDescription, privacy: .public)")
         }
     }
 
@@ -74,9 +76,15 @@ extension PlayerManager {
 
     func playNext(_ song: APISong) {
         if let idx = playlist.firstIndex(where: { $0.id == song.id }) {
+            if idx == currentIndex {
+                return
+            }
             playlist.remove(at: idx)
+            if idx < currentIndex {
+                currentIndex -= 1
+            }
         }
-        let insertIdx = min(currentIndex + 1, playlist.count)
+        let insertIdx = min(max(0, currentIndex + 1), playlist.count)
         playlist.insert(song, at: insertIdx)
         invalidatePreload()
     }
@@ -140,10 +148,21 @@ extension PlayerManager {
     }
 
     func clearPlaylist() {
+        currentSessionId = UUID()
         playlist.removeAll()
         currentIndex = -1
         pause()
+        player.replaceCurrentItem(with: nil)
         currentSong = nil
+        currentArtwork = nil
+        currentBlurredArtwork = nil
+        currentAudioSpec = nil
+        lyrics = []
+        currentLyricIndex = 0
+        currentTime = 0
+        currentSecond = 0
+        sliderProgress = 0
+        duration = 0
         invalidatePreload()
         updateNowPlaying()
     }
@@ -152,7 +171,7 @@ extension PlayerManager {
 
     func toggleInfiniteRoaming() {
         isInfiniteRoamingEnabled.toggle()
-        UserDefaults.standard.set(isInfiniteRoamingEnabled, forKey: "isInfiniteRoamingEnabled")
+        userDefaults.set(isInfiniteRoamingEnabled, forKey: "isInfiniteRoamingEnabled")
         if isInfiniteRoamingEnabled && !isPersonalFM {
             checkAndPrefetchInfiniteRoaming()
         }
@@ -178,7 +197,7 @@ extension PlayerManager {
                 self.currentIndex = 0
                 self.play(fmSongs[0])
             } catch {
-                print("加载私人 FM 失败: \(error)")
+                AppLogger.playback.error("加载私人 FM 失败: \(error.localizedDescription, privacy: .public)")
                 self.isLoading = false
             }
         }
@@ -221,7 +240,7 @@ extension PlayerManager {
                         self.playlist.append(contentsOf: uniqueNew)
                     }
                 } catch {
-                    print("预加载私人 FM 失败: \(error)")
+                    AppLogger.playback.warning("预加载私人 FM 失败: \(error.localizedDescription, privacy: .public)")
                 }
             }
         }

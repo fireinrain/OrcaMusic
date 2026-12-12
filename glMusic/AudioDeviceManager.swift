@@ -8,6 +8,7 @@
 import CoreAudio
 import Foundation
 import SwiftUI
+import os
 
 /// 音频输出设备信息
 struct AudioOutputDevice: Identifiable, Hashable {
@@ -97,17 +98,24 @@ final class AudioDeviceManager {
         return "airplayaudio"
     }
 
-    private var devicesAddress = AudioObjectPropertyAddress(
+    private nonisolated static let devicesAddress = AudioObjectPropertyAddress(
         mSelector: kAudioHardwarePropertyDevices,
         mScope: kAudioObjectPropertyScopeGlobal,
         mElement: kAudioObjectPropertyElementMain
     )
-    private var defaultDeviceAddress = AudioObjectPropertyAddress(
+    private nonisolated static let defaultDeviceAddress = AudioObjectPropertyAddress(
         mSelector: kAudioHardwarePropertyDefaultOutputDevice,
         mScope: kAudioObjectPropertyScopeGlobal,
         mElement: kAudioObjectPropertyElementMain
     )
-    private var listenerBlock: AudioObjectPropertyListenerBlock?
+    private nonisolated struct ListenerBlockBox: @unchecked Sendable {
+        let block: AudioObjectPropertyListenerBlock
+    }
+
+    @ObservationIgnored
+    private nonisolated let listenerBlockLock = OSAllocatedUnfairLock<ListenerBlockBox?>(
+        initialState: nil
+    )
 
     private init() {
         refreshDevices()
@@ -120,12 +128,23 @@ final class AudioDeviceManager {
 
     /// 刷新并获取系统所有可用的音频输出设备
     func refreshDevices() {
+        Task.detached(priority: .userInitiated) { [weak self] in
+            let snapshot = Self.queryOutputDevices()
+            await MainActor.run { [weak self] in
+                guard let self else { return }
+                let changed = self.outputDevices != snapshot.devices || self.currentDeviceID != snapshot.defaultID
+                guard changed else { return }
+                withAnimation(.easeInOut(duration: 0.15)) {
+                    self.outputDevices = snapshot.devices
+                    self.currentDeviceID = snapshot.defaultID
+                }
+            }
+        }
+    }
+
+    private nonisolated static func queryOutputDevices() -> (devices: [AudioOutputDevice], defaultID: AudioDeviceID) {
         var propertySize: UInt32 = 0
-        var address = AudioObjectPropertyAddress(
-            mSelector: kAudioHardwarePropertyDevices,
-            mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain
-        )
+        var address = devicesAddress
 
         var status = AudioObjectGetPropertyDataSize(
             AudioObjectID(kAudioObjectSystemObject),
@@ -134,7 +153,7 @@ final class AudioDeviceManager {
             nil,
             &propertySize
         )
-        guard status == noErr else { return }
+        guard status == noErr else { return ([], 0) }
 
         let deviceCount = Int(propertySize / UInt32(MemoryLayout<AudioDeviceID>.size))
         var deviceIDs = [AudioDeviceID](repeating: 0, count: deviceCount)
@@ -146,11 +165,10 @@ final class AudioDeviceManager {
             &propertySize,
             &deviceIDs
         )
-        guard status == noErr else { return }
+        guard status == noErr else { return ([], 0) }
 
         var list: [AudioOutputDevice] = []
         for id in deviceIDs {
-            // 检查是否有有效输出通道
             var streamAddress = AudioObjectPropertyAddress(
                 mSelector: kAudioDevicePropertyStreams,
                 mScope: kAudioObjectPropertyScopeOutput,
@@ -160,7 +178,6 @@ final class AudioDeviceManager {
             status = AudioObjectGetPropertyDataSize(id, &streamAddress, 0, nil, &streamSize)
             guard status == noErr && streamSize > 0 else { continue }
 
-            // 设备名称
             var nameAddress = AudioObjectPropertyAddress(
                 mSelector: kAudioObjectPropertyName,
                 mScope: kAudioObjectPropertyScopeGlobal,
@@ -171,7 +188,6 @@ final class AudioDeviceManager {
             let nameStatus = AudioObjectGetPropertyData(id, &nameAddress, 0, nil, &nameSize, &name)
             let devName = (nameStatus == noErr && name != nil) ? (name!.takeRetainedValue() as String) : "Unknown"
 
-            // 设备 UID
             var uidAddress = AudioObjectPropertyAddress(
                 mSelector: kAudioDevicePropertyDeviceUID,
                 mScope: kAudioObjectPropertyScopeGlobal,
@@ -182,7 +198,6 @@ final class AudioDeviceManager {
             let uidStatus = AudioObjectGetPropertyData(id, &uidAddress, 0, nil, &uidSize, &uid)
             let devUID = (uidStatus == noErr && uid != nil) ? (uid!.takeRetainedValue() as String) : ""
 
-            // 传输类型
             var transAddress = AudioObjectPropertyAddress(
                 mSelector: kAudioDevicePropertyTransportType,
                 mScope: kAudioObjectPropertyScopeGlobal,
@@ -195,14 +210,9 @@ final class AudioDeviceManager {
             list.append(AudioOutputDevice(id: id, uid: devUID, name: devName, transportType: transType))
         }
 
-        // 当前默认输出设备 ID
         var defaultID: AudioDeviceID = 0
         var defSize = UInt32(MemoryLayout<AudioDeviceID>.size)
-        var defAddress = AudioObjectPropertyAddress(
-            mSelector: kAudioHardwarePropertyDefaultOutputDevice,
-            mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain
-        )
+        var defAddress = defaultDeviceAddress
         AudioObjectGetPropertyData(
             AudioObjectID(kAudioObjectSystemObject),
             &defAddress,
@@ -212,10 +222,7 @@ final class AudioDeviceManager {
             &defaultID
         )
 
-        withAnimation(.easeInOut(duration: 0.15)) {
-            self.outputDevices = list
-            self.currentDeviceID = defaultID
-        }
+        return (list, defaultID)
     }
 
     /// 切换系统音频默认输出设备
@@ -255,40 +262,51 @@ final class AudioDeviceManager {
     private func setupHardwareListeners() {
         let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
             DispatchQueue.main.async {
-                self?.refreshDevices()
+                MainActor.assumeIsolated {
+                    self?.refreshDevices()
+                }
             }
         }
-        self.listenerBlock = block
+        let boxedBlock = ListenerBlockBox(block: block)
+        listenerBlockLock.withLock { $0 = boxedBlock }
 
+        var devAddr = Self.devicesAddress
+        var defAddr = Self.defaultDeviceAddress
         AudioObjectAddPropertyListenerBlock(
             AudioObjectID(kAudioObjectSystemObject),
-            &devicesAddress,
+            &devAddr,
             DispatchQueue.main,
             block
         )
         AudioObjectAddPropertyListenerBlock(
             AudioObjectID(kAudioObjectSystemObject),
-            &defaultDeviceAddress,
+            &defAddr,
             DispatchQueue.main,
             block
         )
     }
 
-    private func removeHardwareListeners() {
-        if let block = listenerBlock {
+    private nonisolated func removeHardwareListeners() {
+        let block = listenerBlockLock.withLock { stored -> ListenerBlockBox? in
+            let current = stored
+            stored = nil
+            return current
+        }?.block
+        if let block {
+            var devAddr = Self.devicesAddress
+            var defAddr = Self.defaultDeviceAddress
             AudioObjectRemovePropertyListenerBlock(
                 AudioObjectID(kAudioObjectSystemObject),
-                &devicesAddress,
+                &devAddr,
                 DispatchQueue.main,
                 block
             )
             AudioObjectRemovePropertyListenerBlock(
                 AudioObjectID(kAudioObjectSystemObject),
-                &defaultDeviceAddress,
+                &defAddr,
                 DispatchQueue.main,
                 block
             )
-            self.listenerBlock = nil
         }
     }
 }

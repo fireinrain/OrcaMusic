@@ -4,6 +4,7 @@ import AppKit
 
 final class ArtworkColorExtractorTests: XCTestCase {
 
+    @MainActor
     func testDefaultPaletteIsVibrantAndNonBlack() {
         let palette = ArtworkColorExtractor.shared.extractPalette(from: nil, forSongId: 999999)
 
@@ -21,6 +22,7 @@ final class ArtworkColorExtractorTests: XCTestCase {
         XCTAssertGreaterThan(baseR + baseG + baseB, 0.15)
     }
 
+    @MainActor
     func testVibrantColorExtractionFromSynthesizedImage() {
         // 创建一个包含纯紫和天蓝对比色的合成测试图像
         let size = NSSize(width: 48, height: 48)
@@ -42,6 +44,7 @@ final class ArtworkColorExtractorTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(brightnessComponent, 0.50)
     }
 
+    @MainActor
     func testCacheHitForSameSongId() {
         let palette1 = ArtworkColorExtractor.shared.extractPalette(from: nil, forSongId: 777777)
         let palette2 = ArtworkColorExtractor.shared.extractPalette(from: nil, forSongId: 777777)

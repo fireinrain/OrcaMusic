@@ -6,6 +6,7 @@
 //
 
 import SwiftUI
+import os
 
 struct RadioView: View {
     @Binding var selection: String?
@@ -94,7 +95,9 @@ struct RadioView: View {
                         VStack(alignment: .leading, spacing: 14) {
                             sectionHeader("热门广播节目".localized)
                             LazyVGrid(columns: programColumns, spacing: 8) {
-                                ForEach(Array(topPrograms.prefix(8).enumerated()), id: \.element.id) { idx, item in
+                                ForEach(topPrograms.prefix(8).indexed()) { indexedItem in
+                                    let idx = indexedItem.index
+                                    let item = indexedItem.element
                                     RadioTopProgramRow(
                                         program: item.program,
                                         rank: idx + 1,
@@ -227,7 +230,7 @@ struct RadioView: View {
             categories = fetchedCats
         } catch {
             errorMsg = "无法连接到广播服务\n请确认 127.0.0.1:3000 已启动".localized
-            print("RadioView error: \(error)")
+            AppLogger.ui.error("RadioView 加载失败: \(error.localizedDescription, privacy: .public)")
         }
         isLoading = false
     }
@@ -246,7 +249,7 @@ struct RadioView: View {
                         isLoadingCategory = false
                     }
                 } catch {
-                    print("❌ 加载分类电台失败: \(error)")
+                    AppLogger.ui.error("加载分类电台失败: \(error.localizedDescription, privacy: .public)")
                     await MainActor.run { isLoadingCategory = false }
                 }
             }
@@ -266,7 +269,7 @@ struct RadioView: View {
                     }
                 }
             } catch {
-                print("❌ 播放 Banner 电台节目失败: \(error)")
+                AppLogger.ui.error("播放 Banner 电台节目失败: \(error.localizedDescription, privacy: .public)")
             }
         }
     }
@@ -282,7 +285,7 @@ struct RadioView: View {
                     }
                 }
             } catch {
-                print("❌ 快速播放电台失败: \(error)")
+                AppLogger.ui.error("快速播放电台失败: \(error.localizedDescription, privacy: .public)")
             }
         }
     }

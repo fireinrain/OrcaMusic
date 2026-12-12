@@ -13,10 +13,10 @@ struct RadioProgramRow: View {
     let program: APIDJProgram
     let index: Int
     let isPlaying: Bool
-    let isHovered: Bool
     var onPlay: (() -> Void)?
 
     @Environment(PlayerManager.self) private var player
+    @State private var isHovered = false
 
     var body: some View {
         HStack(spacing: 0) {
@@ -111,6 +111,12 @@ struct RadioProgramRow: View {
                 .fill(isHovered ? Color.primary.opacity(0.04) : (isPlaying ? Color.pink.opacity(0.06) : Color.clear))
                 .padding(.horizontal, 16)
         )
+        .contentShape(Rectangle())
+        .onHover { hovering in
+            if isHovered != hovering {
+                isHovered = hovering
+            }
+        }
         .contextMenu {
             if let song = program.asAPISong {
                 Button {

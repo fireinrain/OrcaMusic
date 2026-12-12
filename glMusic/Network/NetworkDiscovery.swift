@@ -6,7 +6,7 @@
 //
 
 import Foundation
-import NeteaseCloudMusicAPI
+@preconcurrency import NeteaseCloudMusicAPI
 
 // MARK: - NetworkManager Discovery & Browse Endpoints Extension
 
@@ -15,52 +15,55 @@ extension NetworkManager {
     // MARK: - Artists (带内存缓存)
 
     func topArtists(limit: Int = 30, forceRefresh: Bool = false) async throws -> [APIArtistDetail] {
-        let cacheKey = "top_artists_\(limit)"
-        if !forceRefresh, let cached: [APIArtistDetail] = await APICache.shared.get(cacheKey) {
-            return cached
+        try await APICache.shared.getOrFetch(
+            "top_artists_\(limit)",
+            ttl: 600,
+            forceRefresh: forceRefresh,
+            shouldCache: { !$0.isEmpty }
+        ) {
+            let resp = try await self.client.topArtists(limit: limit)
+            let response: TopArtistsResponse = try self.decodeResponse(resp)
+            return response.artists ?? []
         }
-        let resp = try await client.topArtists(limit: limit)
-        let response: TopArtistsResponse = try decodeResponse(resp)
-        let res = response.artists ?? []
-        await APICache.shared.set(cacheKey, value: res, ttl: 600) // 缓存10分钟
-        return res
     }
 
     func artistDetail(id: Int, forceRefresh: Bool = false) async throws -> ArtistDetailResponse {
-        let cacheKey = "artist_detail_\(id)"
-        if !forceRefresh, let cached: ArtistDetailResponse = await APICache.shared.get(cacheKey) {
-            return cached
+        try await APICache.shared.getOrFetch(
+            "artist_detail_\(id)",
+            ttl: 600,
+            forceRefresh: forceRefresh
+        ) {
+            let resp = try await self.client.artists(id: id)
+            return try self.decodeResponse(resp)
         }
-        let resp = try await client.artists(id: id)
-        let res: ArtistDetailResponse = try decodeResponse(resp)
-        await APICache.shared.set(cacheKey, value: res, ttl: 600)
-        return res
     }
 
     func artistAlbums(id: Int, limit: Int = 30, forceRefresh: Bool = false) async throws -> [APIAlbumDetail] {
-        let cacheKey = "artist_albums_\(id)_\(limit)"
-        if !forceRefresh, let cached: [APIAlbumDetail] = await APICache.shared.get(cacheKey) {
-            return cached
+        try await APICache.shared.getOrFetch(
+            "artist_albums_\(id)_\(limit)",
+            ttl: 600,
+            forceRefresh: forceRefresh,
+            shouldCache: { !$0.isEmpty }
+        ) {
+            let resp = try await self.client.artistAlbum(id: id, limit: limit)
+            let response: ArtistAlbumResponse = try self.decodeResponse(resp)
+            return response.hotAlbums ?? []
         }
-        let resp = try await client.artistAlbum(id: id, limit: limit)
-        let response: ArtistAlbumResponse = try decodeResponse(resp)
-        let res = response.hotAlbums ?? []
-        await APICache.shared.set(cacheKey, value: res, ttl: 600)
-        return res
     }
 
     // MARK: - Daily Recommend Songs
 
     func dailyRecommendSongs(forceRefresh: Bool = false) async throws -> [APISong] {
-        let cacheKey = "daily_recommend_songs"
-        if !forceRefresh, let cached: [APISong] = await APICache.shared.get(cacheKey) {
-            return cached
+        try await APICache.shared.getOrFetch(
+            "daily_recommend_songs",
+            ttl: 600,
+            forceRefresh: forceRefresh,
+            shouldCache: { !$0.isEmpty }
+        ) {
+            let resp = try await self.client.recommendSongs()
+            let response: DailySongsResponse = try self.decodeResponse(resp)
+            return response.data?.dailySongs ?? []
         }
-        let resp = try await client.recommendSongs()
-        let response: DailySongsResponse = try decodeResponse(resp)
-        let res = response.data?.dailySongs ?? []
-        await APICache.shared.set(cacheKey, value: res, ttl: 600)
-        return res
     }
 
     // MARK: - Personal FM (私人 FM)
@@ -80,15 +83,15 @@ extension NetworkManager {
     // MARK: - Similar Songs & Infinite Roaming (相似歌曲与心动模式漫游)
 
     func simiSongs(id: Int, limit: Int = 30) async throws -> [APISong] {
-        let cacheKey = "simi_songs_\(id)"
-        if let cached: [APISong] = await APICache.shared.get(cacheKey) {
-            return cached
+        try await APICache.shared.getOrFetch(
+            "simi_songs_\(id)",
+            ttl: 300,
+            shouldCache: { !$0.isEmpty }
+        ) {
+            let resp = try await self.client.simiSong(id: id, limit: limit)
+            let response: SimiSongResponse = try self.decodeResponse(resp)
+            return response.songs ?? []
         }
-        let resp = try await client.simiSong(id: id, limit: limit)
-        let response: SimiSongResponse = try decodeResponse(resp)
-        let res = response.songs ?? []
-        await APICache.shared.set(cacheKey, value: res, ttl: 300)
-        return res
     }
 
     func intelligenceList(id: Int, playlistId: Int, count: Int = 20) async throws -> [APISong] {
@@ -156,129 +159,137 @@ extension NetworkManager {
     // MARK: - Albums (带内存缓存)
 
     func newAlbums(limit: Int = 30, forceRefresh: Bool = false) async throws -> [APIAlbumDetail] {
-        let cacheKey = "new_albums_\(limit)"
-        if !forceRefresh, let cached: [APIAlbumDetail] = await APICache.shared.get(cacheKey) {
-            return cached
+        try await APICache.shared.getOrFetch(
+            "new_albums_\(limit)",
+            ttl: 600,
+            forceRefresh: forceRefresh,
+            shouldCache: { !$0.isEmpty }
+        ) {
+            let resp = try await self.client.albumNew(area: .zh, limit: limit)
+            let response: NewAlbumsResponse = try self.decodeResponse(resp)
+            return response.albums ?? []
         }
-        let resp = try await client.albumNew(area: .zh, limit: limit)
-        let response: NewAlbumsResponse = try decodeResponse(resp)
-        let res = response.albums ?? []
-        await APICache.shared.set(cacheKey, value: res, ttl: 600)
-        return res
     }
 
     func albumDetail(id: Int, forceRefresh: Bool = false) async throws -> AlbumDetailResponse {
-        let cacheKey = "album_detail_\(id)"
-        if !forceRefresh, let cached: AlbumDetailResponse = await APICache.shared.get(cacheKey) {
-            return cached
+        try await APICache.shared.getOrFetch(
+            "album_detail_\(id)",
+            ttl: 600,
+            forceRefresh: forceRefresh
+        ) {
+            let resp = try await self.client.album(id: id)
+            return try self.decodeResponse(resp)
         }
-        let resp = try await client.album(id: id)
-        let res: AlbumDetailResponse = try decodeResponse(resp)
-        await APICache.shared.set(cacheKey, value: res, ttl: 600)
-        return res
     }
 
     // MARK: - Toplist (带内存缓存)
 
     func toplist(forceRefresh: Bool = false) async throws -> [APIPlaylist] {
-        let cacheKey = "toplist"
-        if !forceRefresh, let cached: [APIPlaylist] = await APICache.shared.get(cacheKey) {
-            return cached
+        try await APICache.shared.getOrFetch(
+            "toplist",
+            ttl: 600,
+            forceRefresh: forceRefresh,
+            shouldCache: { !$0.isEmpty }
+        ) {
+            let resp = try await self.client.toplist()
+            let response: ToplistResponse = try self.decodeResponse(resp)
+            return response.list ?? []
         }
-        let resp = try await client.toplist()
-        let response: ToplistResponse = try decodeResponse(resp)
-        let res = response.list ?? []
-        await APICache.shared.set(cacheKey, value: res, ttl: 600)
-        return res
     }
 
     // MARK: - User Playlists
 
     func userPlaylists(uid: Int, limit: Int = 50, forceRefresh: Bool = false) async throws -> [APIPlaylist] {
-        let cacheKey = "user_playlists_\(uid)_\(limit)"
-        if !forceRefresh, let cached: [APIPlaylist] = await APICache.shared.get(cacheKey) {
-            return cached
+        try await APICache.shared.getOrFetch(
+            "user_playlists_\(uid)_\(limit)",
+            ttl: 180,
+            forceRefresh: forceRefresh,
+            shouldCache: { !$0.isEmpty }
+        ) {
+            let resp = try await self.client.userPlaylist(uid: uid, limit: limit)
+            let response: UserPlaylistResponse = try self.decodeResponse(resp)
+            return response.playlist ?? []
         }
-        let resp = try await client.userPlaylist(uid: uid, limit: limit)
-        let response: UserPlaylistResponse = try decodeResponse(resp)
-        let res = response.playlist ?? []
-        await APICache.shared.set(cacheKey, value: res, ttl: 180)
-        return res
     }
 
     // MARK: - DJ Radio (广播 / 电台 / 播客，带内存缓存)
 
     func djBanners(forceRefresh: Bool = false) async throws -> [APIDJBanner] {
-        let cacheKey = "dj_banners"
-        if !forceRefresh, let cached: [APIDJBanner] = await APICache.shared.get(cacheKey) {
-            return cached
+        try await APICache.shared.getOrFetch(
+            "dj_banners",
+            ttl: 300,
+            forceRefresh: forceRefresh,
+            shouldCache: { !$0.isEmpty }
+        ) {
+            let resp = try await self.client.djBanner()
+            let response: DJBannerResponse = try self.decodeResponse(resp)
+            return response.data ?? []
         }
-        let resp = try await client.djBanner()
-        let response: DJBannerResponse = try decodeResponse(resp)
-        let res = response.data ?? []
-        await APICache.shared.set(cacheKey, value: res, ttl: 300)
-        return res
     }
 
     func djRecommend(forceRefresh: Bool = false) async throws -> [APIDJRadio] {
-        let cacheKey = "dj_recommend"
-        if !forceRefresh, let cached: [APIDJRadio] = await APICache.shared.get(cacheKey) {
-            return cached
+        try await APICache.shared.getOrFetch(
+            "dj_recommend",
+            ttl: 300,
+            forceRefresh: forceRefresh,
+            shouldCache: { !$0.isEmpty }
+        ) {
+            let resp = try await self.client.djRecommend()
+            let response: DJRecommendResponse = try self.decodeResponse(resp)
+            return response.djRadios ?? []
         }
-        let resp = try await client.djRecommend()
-        let response: DJRecommendResponse = try decodeResponse(resp)
-        let res = response.djRadios ?? []
-        await APICache.shared.set(cacheKey, value: res, ttl: 300)
-        return res
     }
 
     func djProgramToplist(limit: Int = 10, forceRefresh: Bool = false) async throws -> [APIDJToplistItem] {
-        let cacheKey = "dj_program_toplist_\(limit)"
-        if !forceRefresh, let cached: [APIDJToplistItem] = await APICache.shared.get(cacheKey) {
-            return cached
+        try await APICache.shared.getOrFetch(
+            "dj_program_toplist_\(limit)",
+            ttl: 300,
+            forceRefresh: forceRefresh,
+            shouldCache: { !$0.isEmpty }
+        ) {
+            let resp = try await self.client.djProgramToplist(limit: limit)
+            let response: DJProgramToplistResponse = try self.decodeResponse(resp)
+            return response.toplist ?? []
         }
-        let resp = try await client.djProgramToplist(limit: limit)
-        let response: DJProgramToplistResponse = try decodeResponse(resp)
-        let res = response.toplist ?? []
-        await APICache.shared.set(cacheKey, value: res, ttl: 300)
-        return res
     }
 
     func djCategories(forceRefresh: Bool = false) async throws -> [APIDJCategory] {
-        let cacheKey = "dj_categories"
-        if !forceRefresh, let cached: [APIDJCategory] = await APICache.shared.get(cacheKey) {
-            return cached
+        try await APICache.shared.getOrFetch(
+            "dj_categories",
+            ttl: 1800,
+            forceRefresh: forceRefresh,
+            shouldCache: { !$0.isEmpty }
+        ) {
+            let resp = try await self.client.djCatelist()
+            let response: DJCategoryResponse = try self.decodeResponse(resp)
+            return response.categories ?? []
         }
-        let resp = try await client.djCatelist()
-        let response: DJCategoryResponse = try decodeResponse(resp)
-        let res = response.categories ?? []
-        await APICache.shared.set(cacheKey, value: res, ttl: 1800)
-        return res
     }
 
     func djRadiosByCategory(typeId: Int, forceRefresh: Bool = false) async throws -> [APIDJRadio] {
-        let cacheKey = "dj_radios_category_\(typeId)"
-        if !forceRefresh, let cached: [APIDJRadio] = await APICache.shared.get(cacheKey) {
-            return cached
+        try await APICache.shared.getOrFetch(
+            "dj_radios_category_\(typeId)",
+            ttl: 300,
+            forceRefresh: forceRefresh,
+            shouldCache: { !$0.isEmpty }
+        ) {
+            let resp = try await self.client.djRecommendType(cateId: typeId)
+            let response: DJRecommendResponse = try self.decodeResponse(resp)
+            return response.djRadios ?? []
         }
-        let resp = try await client.djRecommendType(cateId: typeId)
-        let response: DJRecommendResponse = try decodeResponse(resp)
-        let res = response.djRadios ?? []
-        await APICache.shared.set(cacheKey, value: res, ttl: 300)
-        return res
     }
 
     func djRadioDetail(rid: Int, forceRefresh: Bool = false) async throws -> APIDJRadio? {
-        let cacheKey = "dj_radio_detail_\(rid)"
-        if !forceRefresh, let cached: APIDJRadio = await APICache.shared.get(cacheKey) {
-            return cached
+        try await APICache.shared.getOrFetch(
+            "dj_radio_detail_\(rid)",
+            ttl: 300,
+            forceRefresh: forceRefresh,
+            shouldCache: { $0 != nil }
+        ) {
+            let resp = try await self.client.djDetail(rid: rid)
+            let response: DJDetailResponse = try self.decodeResponse(resp)
+            return response.data
         }
-        let resp = try await client.djDetail(rid: rid)
-        let response: DJDetailResponse = try decodeResponse(resp)
-        if let radioData = response.data {
-            await APICache.shared.set(cacheKey, value: radioData, ttl: 300)
-        }
-        return response.data
     }
 
     func djRadioPrograms(
@@ -287,15 +298,16 @@ extension NetworkManager {
         offset: Int = 0,
         forceRefresh: Bool = false
     ) async throws -> [APIDJProgram] {
-        let cacheKey = "dj_programs_\(rid)_\(limit)_\(offset)"
-        if !forceRefresh, let cached: [APIDJProgram] = await APICache.shared.get(cacheKey) {
-            return cached
+        try await APICache.shared.getOrFetch(
+            "dj_programs_\(rid)_\(limit)_\(offset)",
+            ttl: 300,
+            forceRefresh: forceRefresh,
+            shouldCache: { !$0.isEmpty }
+        ) {
+            let resp = try await self.client.djProgram(rid: rid, limit: limit, offset: offset)
+            let response: DJProgramResponse = try self.decodeResponse(resp)
+            return response.programs ?? []
         }
-        let resp = try await client.djProgram(rid: rid, limit: limit, offset: offset)
-        let response: DJProgramResponse = try decodeResponse(resp)
-        let res = response.programs ?? []
-        await APICache.shared.set(cacheKey, value: res, ttl: 300)
-        return res
     }
 
     func djProgramDetail(id: Int) async throws -> APIDJProgram? {

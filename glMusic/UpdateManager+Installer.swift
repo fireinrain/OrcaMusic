@@ -7,13 +7,20 @@
 
 import Foundation
 import AppKit
+import CryptoKit
+import Security
+import os
 
 // MARK: - Update Manager Installer Extension
 
 extension UpdateManager {
     // MARK: - Public Process & Relaunch
 
-    nonisolated func processAndRelaunch(downloadedFile: URL, isZip: Bool) async {
+    nonisolated func processAndRelaunch(
+        downloadedFile: URL,
+        isZip: Bool,
+        expectedSHA256: String? = nil
+    ) async {
         let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(
             "glMusic_update_\(UUID().uuidString)"
         )
@@ -22,6 +29,13 @@ extension UpdateManager {
         }
 
         do {
+            if let expectedSHA256 {
+                guard Self.verifyFileSHA256(at: downloadedFile, expectedHex: expectedSHA256) else {
+                    await updateStatusError("安装包 SHA-256 校验失败，已中止安装".localized)
+                    return
+                }
+            }
+
             try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
             let extractDir = tempDir.appendingPathComponent("extracted")
             try FileManager.default.createDirectory(at: extractDir, withIntermediateDirectories: true)
@@ -52,6 +66,23 @@ extension UpdateManager {
         } catch {
             await updateStatusError("安装更新失败: \(error.localizedDescription)")
         }
+    }
+
+    nonisolated static func verifyFileSHA256(at fileURL: URL, expectedHex: String) -> Bool {
+        guard let handle = try? FileHandle(forReadingFrom: fileURL) else { return false }
+        defer { try? handle.close() }
+
+        var hasher = SHA256()
+        while autoreleasepool(invoking: {
+            let chunk = handle.readData(ofLength: 1024 * 1024)
+            if chunk.isEmpty { return false }
+            hasher.update(data: chunk)
+            return true
+        }) {}
+
+        let digest = hasher.finalize()
+        let actualHex = digest.map { String(format: "%02x", $0) }.joined()
+        return actualHex == expectedHex.lowercased()
     }
 
     // MARK: - Extraction Helpers
@@ -90,7 +121,7 @@ extension UpdateManager {
         let hdiutil = Process()
         hdiutil.executableURL = URL(fileURLWithPath: "/usr/bin/hdiutil")
         hdiutil.arguments = [
-            "attach", downloadedFile.path, "-nobrowse", "-noverify", "-noautofsck", "-mountpoint", mountDir.path
+            "attach", downloadedFile.path, "-nobrowse", "-mountpoint", mountDir.path
         ]
         try hdiutil.run()
         hdiutil.waitUntilExit()
@@ -99,6 +130,7 @@ extension UpdateManager {
                 NSLocalizedDescriptionKey: "挂载 DMG 安装镜像失败"
             ])
         }
+        defer { detachDmg(mountDir: mountDir) }
 
         var extractedAppURL: URL?
         if let appCandidate = findAppBundle(in: mountDir) {
@@ -113,7 +145,6 @@ extension UpdateManager {
             }
         }
 
-        detachDmg(mountDir: mountDir)
         return extractedAppURL
     }
 
@@ -121,8 +152,12 @@ extension UpdateManager {
         let detach = Process()
         detach.executableURL = URL(fileURLWithPath: "/usr/bin/hdiutil")
         detach.arguments = ["detach", mountDir.path, "-force"]
-        try? detach.run()
-        detach.waitUntilExit()
+        do {
+            try detach.run()
+            detach.waitUntilExit()
+        } catch {
+            AppLogger.updater.warning("卸载临时 DMG 失败: \(error.localizedDescription, privacy: .public)")
+        }
     }
 
     // MARK: - Validation & Target Helpers
@@ -190,15 +225,20 @@ extension UpdateManager {
             return false
         }
 
-        guard bundleId == "com.golove.glMusic" || bundleId.contains("glMusic") else {
-            print("⚠️ 升级包 Bundle ID 不匹配: \(bundleId)")
+        guard bundleId == "com.golove.glMusic" else {
+            AppLogger.updater.error("升级包 Bundle ID 不匹配: \(bundleId, privacy: .private)")
+            return false
+        }
+
+        guard let shortVersion = plist["CFBundleShortVersionString"] as? String,
+              !shortVersion.isEmpty else {
             return false
         }
 
         guard let executableName = plist["CFBundleExecutable"] as? String else { return false }
         let execURL = url.appendingPathComponent("Contents/MacOS/\(executableName)")
         guard FileManager.default.isExecutableFile(atPath: execURL.path) else {
-            print("⚠️ 升级包主可执行文件缺失或无执行权限: \(execURL.path)")
+            AppLogger.updater.error("升级包主可执行文件缺失或无执行权限: \(execURL.path, privacy: .private)")
             return false
         }
 
@@ -211,22 +251,49 @@ extension UpdateManager {
         codesign.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")
         codesign.arguments = ["--verify", "--deep", "--strict", url.path]
         codesign.standardError = pipe
-        try? codesign.run()
-        codesign.waitUntilExit()
+        do {
+            try codesign.run()
+            codesign.waitUntilExit()
+        } catch {
+            return false
+        }
 
-        if codesign.terminationStatus != 0 {
+        guard codesign.terminationStatus == 0 else {
             let errOutput = String(
                 data: pipe.fileHandleForReading.readDataToEndOfFile(),
                 encoding: .utf8
             ) ?? ""
-            if errOutput.contains("code object is not signed at all") {
-                print("ℹ️ 升级包未包含代码签名 (开源构建)，放行安装")
-                return true
-            }
-            print("❌ 升级包代码签名校验受损: \(errOutput)")
+            AppLogger.updater.error("升级包代码签名校验失败: \(errOutput, privacy: .private)")
             return false
         }
+
+        // 若当前已安装版本带有官方 Apple 开发者 Team ID，则强制要求升级包具有相同 Team ID，防止签名降级替换
+        if let currentTeamId = Self.signingTeamIdentifier(for: Bundle.main.bundleURL) {
+            guard let incomingTeamId = Self.signingTeamIdentifier(for: url),
+                  incomingTeamId == currentTeamId else {
+                return false
+            }
+        }
+
         return true
+    }
+
+    private nonisolated static func signingTeamIdentifier(for bundleURL: URL) -> String? {
+        var staticCode: SecStaticCode?
+        guard SecStaticCodeCreateWithPath(bundleURL as CFURL, [], &staticCode) == errSecSuccess,
+              let code = staticCode else {
+            return nil
+        }
+        var signingInfo: CFDictionary?
+        guard SecCodeCopySigningInformation(
+            code,
+            SecCSFlags(rawValue: kSecCSSigningInformation),
+            &signingInfo
+        ) == errSecSuccess,
+              let info = signingInfo as? [String: Any] else {
+            return nil
+        }
+        return info[kSecCodeInfoTeamIdentifier as String] as? String
     }
 
     // MARK: - Script Generation & Relaunch

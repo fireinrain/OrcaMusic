@@ -6,6 +6,7 @@
 //
 
 import SwiftUI
+import os
 
 /// 榜单浏览视图
 struct BrowseView: View {
@@ -77,7 +78,7 @@ struct BrowseView: View {
             charts = fetched
             BrowseDataCache.shared.save(charts: fetched)
         } catch {
-            print("BrowseView error: \(error)")
+            AppLogger.ui.error("BrowseView 加载失败: \(error.localizedDescription, privacy: .public)")
         }
         isLoading = false
     }
@@ -90,7 +91,7 @@ struct BrowseView: View {
                     player.playAll(songs)
                 }
             } catch {
-                print("加载榜单歌曲失败: \(error)")
+                AppLogger.ui.error("加载榜单歌曲失败: \(error.localizedDescription, privacy: .public)")
             }
         }
     }

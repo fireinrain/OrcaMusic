@@ -10,9 +10,7 @@ import NeteaseCloudMusicAPI
 
 struct CustomPlaylistDetailView: View {
     let playlistId: String
-    var onBack: (() -> Void)? = {
-        print("press back")
-    }
+    var onBack: (() -> Void)?
     var onDelete: (() -> Void)?
 
     @Environment(PlayerManager.self) private var player

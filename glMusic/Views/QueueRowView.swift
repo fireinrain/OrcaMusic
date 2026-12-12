@@ -10,10 +10,8 @@ import SwiftUI
 struct QueueRowView: View {
     let song: APISong
     let index: Int
-    let isHovered: Bool
     var isDragging: Bool = false
     var isDropTarget: Bool = false
-    let onHover: (Bool) -> Void
     var onDragStarted: (() -> Void)?
     var onDragEnded: (() -> Void)?
     var onDropTargetChanged: ((Bool) -> Void)?
@@ -21,6 +19,7 @@ struct QueueRowView: View {
 
     @Environment(PlayerManager.self) private var player
     @Environment(ThemeManager.self) private var themeManager
+    @State private var isHovered = false
 
     var body: some View {
         let isCurrent = player.currentSong?.id == song.id
@@ -113,7 +112,11 @@ struct QueueRowView: View {
         )
         .opacity(isDragging ? 0.45 : 1.0)
         .contentShape(Rectangle())
-        .onHover { onHover($0) }
+        .onHover { hovering in
+            if isHovered != hovering {
+                isHovered = hovering
+            }
+        }
         .onTapGesture {
             player.play(song)
         }

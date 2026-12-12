@@ -8,7 +8,7 @@
 import Foundation
 import AppKit
 import CoreImage
-import NeteaseCloudMusicAPI
+@preconcurrency import NeteaseCloudMusicAPI
 
 // MARK: - NetworkManager Authentication & Account Extensions
 
@@ -28,7 +28,7 @@ extension NetworkManager {
             } else {
                 KeychainHelper.deleteCookie()
                 UserDefaults.standard.removeObject(forKey: "netease_cookie")
-                client.setCookie("")
+                resetClientSession()
             }
         }
     }
@@ -40,7 +40,7 @@ extension NetworkManager {
 
     func logout() {
         cookie = nil
-        client.setCookie("")
+        resetClientSession()
         Task { await clearCache() }
     }
 
@@ -96,7 +96,7 @@ extension NetworkManager {
 
     func checkQR(key: String) async throws -> QRCheckResponse {
         let resp = try await client.loginQrCheck(key: key)
-        let response: QRCheckResponse = try decodeResponse(resp)
+        let response: QRCheckResponse = try decodeResponse(resp, requireSuccessCode: false)
         if let cookieString = response.cookie, !cookieString.isEmpty {
             self.cookie = cookieString
         }

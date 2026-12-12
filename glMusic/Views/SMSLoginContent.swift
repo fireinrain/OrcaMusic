@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import os
 
 struct SMSLoginContent: View {
     var onSuccess: ((UserProfile) -> Void)?
@@ -128,7 +129,7 @@ struct SMSLoginContent: View {
             }
         } catch {
             status = .sendCodeFailed(error: error.localizedDescription)
-            print("发送验证码失败: \(error)")
+            AppLogger.network.error("发送验证码失败: \(error.localizedDescription, privacy: .public)")
         }
         isSendingCode = false
     }
@@ -149,7 +150,7 @@ struct SMSLoginContent: View {
             }
         } catch {
             status = .loginFailed(error: error.localizedDescription)
-            print("登录失败: \(error)")
+            AppLogger.network.error("验证码登录失败: \(error.localizedDescription, privacy: .public)")
         }
         isLoggingIn = false
     }

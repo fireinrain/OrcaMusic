@@ -76,43 +76,53 @@ final class SleepTimerManager {
 
     private var timer: Timer?
     private var fadeTimer: Timer?
-    private var originalVolume: Double?
+    private var targetEndDate: Date?
+    private var isFadingOut: Bool = false
+    private var sessionGeneration: UInt64 = 0
     private weak var player: PlayerManager?
 
-    private init() {}
+    init() {}
 
     /// 开启定时器
     func start(option: SleepTimerOption, player: PlayerManager) {
         cancel()
         self.player = player
         self.activeOption = option
+        self.sessionGeneration &+= 1
+        let generation = self.sessionGeneration
 
         switch option {
         case .off:
             break
         case .endOfSong:
+            self.targetEndDate = nil
             self.remainingSeconds = 0
         case .minutes(let mins):
-            self.remainingSeconds = mins * 60
-            self.timer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
-                Task { @MainActor [weak self] in
-                    self?.tick()
+            let totalSeconds = max(1, mins * 60)
+            let endDate = Date().addingTimeInterval(TimeInterval(totalSeconds))
+            self.targetEndDate = endDate
+            self.remainingSeconds = totalSeconds
+            let scheduled = Timer(timeInterval: 1.0, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.tick(expectedGeneration: generation)
                 }
             }
+            self.timer = scheduled
+            RunLoop.main.add(scheduled, forMode: .common)
         }
     }
 
     /// 取消定时器
     func cancel() {
+        sessionGeneration &+= 1
         timer?.invalidate()
         timer = nil
         fadeTimer?.invalidate()
         fadeTimer = nil
+        targetEndDate = nil
+        isFadingOut = false
 
-        if let orig = originalVolume, let playerInstance = player {
-            playerInstance.volume = orig
-        }
-        originalVolume = nil
+        player?.sleepFadeGain = 1.0
         activeOption = .off
         remainingSeconds = 0
     }
@@ -124,43 +134,59 @@ final class SleepTimerManager {
         cancel()
     }
 
-    private func tick() {
-        guard remainingSeconds > 0 else {
-            finishTimer()
+    private func tick(expectedGeneration: UInt64) {
+        guard isActive,
+              sessionGeneration == expectedGeneration,
+              case .minutes = activeOption,
+              let endDate = targetEndDate else {
             return
         }
 
-        remainingSeconds -= 1
+        let remaining = max(0, Int(ceil(endDate.timeIntervalSinceNow)))
+        remainingSeconds = remaining
 
-        // 剩余最后 10 秒时启动平滑淡出，避免断崖式切断音乐惊醒睡眠中的用户
-        if remainingSeconds == 10 {
-            startSmoothFadeOut()
+        // 剩余最后 10 秒时启动平滑淡出，使用独立 sleepFadeGain 避免污染 UserDefaults
+        if remaining <= 10 && remaining > 0 && !isFadingOut {
+            startSmoothFadeOut(totalFadeSeconds: TimeInterval(remaining), expectedGeneration: expectedGeneration)
         }
 
-        if remainingSeconds <= 0 {
-            finishTimer()
+        if remaining <= 0 {
+            finishTimer(expectedGeneration: expectedGeneration)
         }
     }
 
-    private func startSmoothFadeOut() {
-        guard let playerInstance = player, originalVolume == nil else { return }
-        let currentVol = playerInstance.volume
-        self.originalVolume = currentVol
+    /// 专供测试验证在取消后若仍有迟到 tick 也不会错误暂停播放
+    func simulateTickForTesting() {
+        tick(expectedGeneration: sessionGeneration)
+    }
 
+    /// 专供测试验证淡出过程仅调节临时输出增益而保留用户音量与 UserDefaults
+    func startFadeOutForTesting(duration: TimeInterval = 0.2) {
+        sessionGeneration &+= 1
+        activeOption = .minutes(1)
+        startSmoothFadeOut(totalFadeSeconds: duration, expectedGeneration: sessionGeneration)
+    }
+
+    private func startSmoothFadeOut(totalFadeSeconds: TimeInterval, expectedGeneration: UInt64) {
+        guard player != nil, !isFadingOut else { return }
+        isFadingOut = true
+
+        let totalSteps = max(1, Int(round(totalFadeSeconds / 0.5)))
         var step = 0
-        let totalSteps = 20 // 每 0.5s 一步，共 10s
         fadeTimer?.invalidate()
-        fadeTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+        let scheduled = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self = self, let pInstance = self.player else {
+                guard let self,
+                      self.isActive,
+                      self.sessionGeneration == expectedGeneration,
+                      let pInstance = self.player else {
                     self?.fadeTimer?.invalidate()
                     self?.fadeTimer = nil
                     return
                 }
                 step += 1
-                let progress = Double(step) / Double(totalSteps)
-                let newVol = max(0.0, currentVol * (1.0 - progress))
-                pInstance.volume = newVol
+                let progress = min(1.0, Double(step) / Double(totalSteps))
+                pInstance.sleepFadeGain = max(0.0, 1.0 - progress)
 
                 if step >= totalSteps {
                     self.fadeTimer?.invalidate()
@@ -168,22 +194,25 @@ final class SleepTimerManager {
                 }
             }
         }
+        fadeTimer = scheduled
+        RunLoop.main.add(scheduled, forMode: .common)
     }
 
-    private func finishTimer() {
+    private func finishTimer(expectedGeneration: UInt64) {
+        guard isActive, sessionGeneration == expectedGeneration else { return }
+        sessionGeneration &+= 1
         timer?.invalidate()
         timer = nil
         fadeTimer?.invalidate()
         fadeTimer = nil
+        targetEndDate = nil
+        isFadingOut = false
 
         if let playerInstance = player {
             playerInstance.pause()
-            if let orig = originalVolume {
-                playerInstance.volume = orig
-            }
+            playerInstance.sleepFadeGain = 1.0
         }
 
-        originalVolume = nil
         activeOption = .off
         remainingSeconds = 0
     }

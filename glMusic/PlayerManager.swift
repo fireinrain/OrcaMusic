@@ -42,18 +42,27 @@ final class PlayerManager {
     var duration: TimeInterval = 0
     var volume: Double = 0.7 {
         didSet {
-            UserDefaults.standard.set(volume, forKey: "player_volume")
+            userDefaults.set(volume, forKey: "player_volume")
             if !isCrossfading {
-                player.volume = Float(volume)
+                player.volume = Float(volume * sleepFadeGain)
+            }
+        }
+    }
+    /// 睡眠定时器渐弱临时乘数（仅作用于 AVPlayer 输出，绝不覆盖 UserDefaults 中的用户音量设置）
+    var sleepFadeGain: Double = 1.0 {
+        didSet {
+            if !isCrossfading {
+                player.volume = Float(volume * sleepFadeGain)
             }
         }
     }
     var soundQuality: SoundQualityType = .exhigh {
         didSet {
-            UserDefaults.standard.set(soundQuality.rawValue, forKey: "player_sound_quality")
+            userDefaults.set(soundQuality.rawValue, forKey: "player_sound_quality")
             if currentSong != nil, isPlaying {
-                Task {
-                    await reloadCurrentSongWithNewQuality()
+                qualityReloadTask?.cancel()
+                qualityReloadTask = Task { [weak self] in
+                    await self?.reloadCurrentSongWithNewQuality()
                 }
             }
         }
@@ -65,17 +74,14 @@ final class PlayerManager {
     // MARK: - Crossfade Engine (音频平滑交叉渐变)
 
     // 默认关闭交叉渐变，让每首歌曲完整播放至最后一秒并自然换轨；如需 DJ 无缝混音，可在状态栏开启。
-    var isCrossfadeEnabled: Bool = UserDefaults.standard.bool(forKey: "player_crossfade_enabled_v2") {
+    var isCrossfadeEnabled: Bool = false {
         didSet {
-            UserDefaults.standard.set(isCrossfadeEnabled, forKey: "player_crossfade_enabled_v2")
+            userDefaults.set(isCrossfadeEnabled, forKey: "player_crossfade_enabled_v2")
         }
     }
-    var crossfadeDuration: Double = {
-        let val = UserDefaults.standard.double(forKey: "player_crossfade_duration")
-        return val > 0 ? val : 3.0
-    }() {
+    var crossfadeDuration: Double = 3.0 {
         didSet {
-            UserDefaults.standard.set(crossfadeDuration, forKey: "player_crossfade_duration")
+            userDefaults.set(crossfadeDuration, forKey: "player_crossfade_duration")
         }
     }
     var fadePlayer = AVPlayer()
@@ -89,6 +95,20 @@ final class PlayerManager {
     var isShowingLyrics: Bool = false {
         didSet {
             if oldValue != isShowingLyrics {
+                updateTimeObserverFrequencyIfNeeded()
+            }
+        }
+    }
+    var isPersonalFMViewVisible: Bool = false {
+        didSet {
+            if oldValue != isPersonalFMViewVisible {
+                updateTimeObserverFrequencyIfNeeded()
+            }
+        }
+    }
+    var isMainWindowVisible: Bool = true {
+        didSet {
+            if oldValue != isMainWindowVisible {
                 updateTimeObserverFrequencyIfNeeded()
             }
         }
@@ -112,15 +132,8 @@ final class PlayerManager {
 
     // MARK: - Infinite Roaming & Personal FM (心动模式与私人 FM)
 
-    var isInfiniteRoamingEnabled: Bool =
-        UserDefaults.standard.object(forKey: "isInfiniteRoamingEnabled") as? Bool ?? true
-    var isPersonalFM: Bool = false {
-        didSet {
-            if oldValue != isPersonalFM {
-                updateTimeObserverFrequencyIfNeeded()
-            }
-        }
-    }
+    var isInfiniteRoamingEnabled: Bool = true
+    var isPersonalFM: Bool = false
     var currentPlaylistId: Int?
 
     var isFetchingRoamingSongs: Bool = false
@@ -132,8 +145,12 @@ final class PlayerManager {
 
     var player = AVPlayer()
     var timeObserver: Any?
+    var endObserverToken: NSObjectProtocol?
     var itemStatusObserver: NSKeyValueObservation?
     var currentPlaybackTask: Task<Void, Never>?
+    var volumeFadeTask: Task<Void, Never>?
+    var qualityReloadTask: Task<Void, Never>?
+    var nextStepTask: Task<Void, Never>?
     /// Seek 请求完成前忽略 AVPlayer 可能发出的旧时间回调，避免歌词/进度短暂跳回。
     var pendingSeekId: UUID?
     /// 播放会话代次标识：防止切歌过快时旧网络/解码任务覆盖新歌曲状态
@@ -144,6 +161,8 @@ final class PlayerManager {
     var preloadedSongId: Int?
     var preloadedItem: AVPlayerItem?
     var preloadedLyrics: [LyricLine]?
+    var preloadedAudioSpec: AudioQualitySpec?
+    var nextShuffledIndex: Int?
     var preloadingTask: Task<Void, Never>?
     var preloadRequestId = UUID()
     var failureConsecutiveCount: Int = 0
@@ -194,35 +213,63 @@ final class PlayerManager {
 
     /// Preview 环境检测标志 (缓存避免重复读取 ProcessInfo)
     static let isPreview = ProcessInfo.processInfo.environment["XCODE_RUNNING_FOR_PREVIEWS"] == "1"
+    static let isRunningTests = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
 
-    init() {
+    let userDefaults: UserDefaults
+
+    init(userDefaults: UserDefaults? = nil) {
+        let resolvedDefaults = userDefaults ?? (
+            Self.isRunningTests
+                ? (UserDefaults(suiteName: "com.golove.glMusic.tests.\(ProcessInfo.processInfo.processIdentifier)") ?? .standard)
+                : .standard
+        )
+        self.userDefaults = resolvedDefaults
         Self.shared = self
 
         // Preview 环境下跳过 AVPlayer / MediaPlayer / NotificationCenter 等系统服务初始化
         guard !Self.isPreview else { return }
 
-        let savedVol = UserDefaults.standard.double(forKey: "player_volume")
-        if savedVol > 0 {
-            volume = savedVol
+        if resolvedDefaults.object(forKey: "player_volume") != nil {
+            let savedVol = resolvedDefaults.double(forKey: "player_volume")
+            volume = max(0.0, min(1.0, savedVol))
         }
         player.volume = Float(volume)
         player.automaticallyWaitsToMinimizeStalling = true
         fadePlayer.automaticallyWaitsToMinimizeStalling = true
 
-        if let savedQuality = UserDefaults.standard.string(forKey: "player_sound_quality"),
+        if let savedQuality = resolvedDefaults.string(forKey: "player_sound_quality"),
            let quality = SoundQualityType(rawValue: savedQuality) {
             self.soundQuality = quality
+        }
+        self.isCrossfadeEnabled = resolvedDefaults.bool(forKey: "player_crossfade_enabled_v2")
+        let savedCrossfade = resolvedDefaults.double(forKey: "player_crossfade_duration")
+        if savedCrossfade > 0 {
+            self.crossfadeDuration = savedCrossfade
+        }
+        if resolvedDefaults.object(forKey: "isInfiniteRoamingEnabled") != nil {
+            self.isInfiniteRoamingEnabled = resolvedDefaults.bool(forKey: "isInfiniteRoamingEnabled")
         }
 
         setupTimeObserver()
         setupEndObserver()
-        setupRemoteCommands()
+        if !Self.isRunningTests {
+            setupRemoteCommands()
+        }
     }
 
     isolated deinit {
         if let observer = timeObserver {
             player.removeTimeObserver(observer)
         }
+        if let endObserverToken {
+            NotificationCenter.default.removeObserver(endObserverToken)
+        }
         itemStatusObserver?.invalidate()
+        currentPlaybackTask?.cancel()
+        preloadingTask?.cancel()
+        crossfadeTask?.cancel()
+        volumeFadeTask?.cancel()
+        qualityReloadTask?.cancel()
+        nextStepTask?.cancel()
     }
 }

@@ -135,6 +135,9 @@ private final class VinylDiscNSView: NSView {
     private let artworkLayer = CALayer()
     private let spindleLayer = CALayer()
     private var isSpinning = false
+    private var desiredPlaying = false
+    private var isWindowVisible = false
+    private var visibilityObserver: NSViewWindowVisibilityObserver?
     private let discSize: CGFloat
 
     init(size: CGFloat) {
@@ -142,10 +145,20 @@ private final class VinylDiscNSView: NSView {
         super.init(frame: NSRect(x: 0, y: 0, width: size, height: size))
         wantsLayer = true
         setupLayers()
+        visibilityObserver = NSViewWindowVisibilityObserver(view: self) { [weak self] visible in
+            guard let self else { return }
+            self.isWindowVisible = visible
+            self.refreshSpinState()
+        }
     }
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        visibilityObserver?.updateWindowObservers()
     }
 
     private func setupLayers() {
@@ -230,21 +243,14 @@ private final class VinylDiscNSView: NSView {
             }
         }
 
-        if isPlaying && !isSpinning {
-            // 平滑恢复旋转 (从暂停处的角度继续旋转)
-            let pausedTime = rotatingLayer.timeOffset
-            rotatingLayer.speed = 1.0
-            rotatingLayer.timeOffset = 0.0
-            rotatingLayer.beginTime = 0.0
-            let timeSincePause = rotatingLayer.convertTime(CACurrentMediaTime(), from: nil) - pausedTime
-            rotatingLayer.beginTime = timeSincePause
-            isSpinning = true
-        } else if !isPlaying && isSpinning {
-            // 平滑定格在当前角度
-            let pausedTime = rotatingLayer.convertTime(CACurrentMediaTime(), from: nil)
-            rotatingLayer.speed = 0.0
-            rotatingLayer.timeOffset = pausedTime
-            isSpinning = false
-        }
+        desiredPlaying = isPlaying
+        refreshSpinState()
+    }
+
+    private func refreshSpinState() {
+        let shouldSpin = desiredPlaying && isWindowVisible && window != nil
+        guard shouldSpin != isSpinning else { return }
+        setCALayer(rotatingLayer, animating: shouldSpin)
+        isSpinning = shouldSpin
     }
 }

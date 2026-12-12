@@ -6,6 +6,7 @@
 //
 
 import SwiftUI
+import os
 
 // MARK: - Search History Manager
 
@@ -168,7 +169,9 @@ struct SearchView: View {
                                     .font(.title3.bold())
 
                                 FlowLayout(spacing: 8) {
-                                    ForEach(Array(hotSearches.prefix(15).enumerated()), id: \.element.id) { idx, item in
+                                    ForEach(hotSearches.prefix(15).indexed()) { indexedItem in
+                                        let idx = indexedItem.index
+                                        let item = indexedItem.element
                                         Button {
                                             searchText = item.searchWord
                                             performSearch()
@@ -238,7 +241,7 @@ struct SearchView: View {
             do {
                 results = try await NetworkManager.shared.search(keywords: query)
             } catch {
-                print("搜索失败: \(error)")
+                AppLogger.ui.error("搜索失败: \(error.localizedDescription, privacy: .public)")
             }
         }
     }
@@ -247,7 +250,7 @@ struct SearchView: View {
         do {
             hotSearches = try await NetworkManager.shared.hotSearch()
         } catch {
-            print("热搜加载失败: \(error)")
+            AppLogger.ui.error("热搜加载失败: \(error.localizedDescription, privacy: .public)")
         }
     }
 }

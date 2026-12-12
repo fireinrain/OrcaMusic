@@ -9,6 +9,7 @@ import Foundation
 import SwiftUI
 import AppKit
 import QuartzCore
+import os
 
 extension DownloadManager {
     // MARK: - Download Lifecycle Handlers (MainActor Isolated)
@@ -20,7 +21,7 @@ extension DownloadManager {
         }
 
         guard let item = pendingItems.removeValue(forKey: songId) else {
-            print("⚠️ 未找到 songId=\(songId) 的待保存下载信息")
+            AppLogger.download.warning("未找到 songId=\(songId) 的待保存下载信息")
             return
         }
 
@@ -49,23 +50,26 @@ extension DownloadManager {
 
             song.fileSize = actualFileSize
 
-            downloadedSongs.removeAll(where: { $0.id == songId })
-            downloadedSongs.insert(song, at: 0)
+            if let oldSong = downloadedSongsById[songId], oldSong.fileName != song.fileName {
+                try? FileManager.default.removeItem(at: downloadsDirectory.appendingPathComponent(oldSong.fileName))
+            }
+
+            upsertDownloadedSong(song)
             saveMetadata()
             activeDownloads.removeValue(forKey: songId)
-            downloadErrors.removeValue(forKey: songId)
-            print("✅ 歌曲已成功下载至: \(destination.lastPathComponent) (\(song.fileSizeText))")
+            clearDownloadError(for: songId)
+            AppLogger.download.info("歌曲下载完成: \(destination.lastPathComponent, privacy: .private) (\(song.fileSizeText, privacy: .public))")
         } catch {
-            print("❌ 移动已下载音频失败: \(error)")
+            AppLogger.download.error("移动已下载音频失败 (songId=\(songId)): \(error.localizedDescription, privacy: .public)")
             activeDownloads.removeValue(forKey: songId)
-            downloadErrors[songId] = error.localizedDescription
+            setDownloadError(error.localizedDescription, for: songId)
         }
     }
 
     func handleDownloadFailed(songId: Int, error: String) {
         activeDownloads.removeValue(forKey: songId)
-        downloadErrors[songId] = error
-        print("❌ 下载任务出错 [\(songId)]: \(error)")
+        setDownloadError(error, for: songId)
+        AppLogger.download.error("下载任务出错 (songId=\(songId)): \(error, privacy: .private)")
         finishActiveTask(for: songId)
     }
 }
@@ -88,17 +92,22 @@ extension DownloadManager: URLSessionDownloadDelegate {
             progress = 0.5
         }
 
+        // 先在委托线程内加锁节流，过滤掉 95% 以上的冗余进度帧后再派发至 @MainActor，避免高频 Task 分配
+        let now = CACurrentMediaTime()
+        let shouldDispatch = delegateProgressThrottle.withLock { table in
+            let last = table[songId] ?? (time: 0, progress: 0)
+            if abs(progress - last.progress) >= 0.02 || (now - last.time) >= 0.20 || progress >= 0.98 {
+                table[songId] = (time: now, progress: progress)
+                return true
+            }
+            return false
+        }
+        guard shouldDispatch else { return }
+
         Task { @MainActor [weak self] in
             guard let self = self, self.activeSongIds.contains(songId) else { return }
-            let oldProg = self.activeDownloads[songId] ?? 0
-            let now = CACurrentMediaTime()
-            let lastTime = self.lastProgressReportTime[songId] ?? 0
-
-            // 节流门阀：进度至少变迁 2% 或时间间隔超过 200ms 才更新字典，消除每秒数十次网络数据包引发的无效主线程重绘
-            if abs(progress - oldProg) >= 0.02 || (now - lastTime) >= 0.20 || progress >= 0.98 {
-                self.lastProgressReportTime[songId] = now
-                self.activeDownloads[songId] = progress
-            }
+            self.lastProgressReportTime[songId] = now
+            self.activeDownloads[songId] = progress
         }
     }
 

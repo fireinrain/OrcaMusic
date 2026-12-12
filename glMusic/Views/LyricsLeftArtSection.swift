@@ -7,6 +7,8 @@ struct LyricsLeftArtSection: View {
     @Environment(ThemeManager.self) private var themeManager
     @Binding var selection: String?
     let coverSize: CGFloat
+    @State private var localCoverImage: NSImage?
+    @State private var loadedLocalSongId: Int?
 
     var body: some View {
         VStack(spacing: 16) {
@@ -15,11 +17,11 @@ struct LyricsLeftArtSection: View {
                 let coverRadius = min(28, max(16, coverSize * 0.055))
                 let shadowRadius = min(32, max(18, coverSize * 0.065))
                 let shadowY = min(16, max(8, coverSize * 0.035))
+                let localCoverURL = DownloadManager.shared.localCoverURL(for: song.id)
 
                 Group {
-                    if let localURL = DownloadManager.shared.localCoverURL(for: song.id),
-                       let img = NSImage(contentsOf: localURL) {
-                        Image(nsImage: img)
+                    if let localCoverImage, loadedLocalSongId == song.id {
+                        Image(nsImage: localCoverImage)
                             .resizable()
                             .aspectRatio(contentMode: .fill)
                     } else {
@@ -32,6 +34,23 @@ struct LyricsLeftArtSection: View {
                             fixedSize: true
                         )
                     }
+                }
+                .task(id: "\(song.id)_\(Int(coverSize))") {
+                    guard let localURL = localCoverURL else {
+                        localCoverImage = nil
+                        loadedLocalSongId = nil
+                        return
+                    }
+                    let targetPixelSize = max(128, coverSize * 2)
+                    let cgThumb = await Task.detached(priority: .userInitiated) {
+                        downsample(url: localURL, maxPixelSize: targetPixelSize)
+                    }.value
+                    guard !Task.isCancelled, let cgThumb else { return }
+                    loadedLocalSongId = song.id
+                    localCoverImage = NSImage(
+                        cgImage: cgThumb,
+                        size: NSSize(width: coverSize, height: coverSize)
+                    )
                 }
                 .background(Color.clear)
                 .frame(width: coverSize, height: coverSize)

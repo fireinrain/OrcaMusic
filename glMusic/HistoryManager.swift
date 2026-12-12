@@ -6,7 +6,9 @@
 //
 
 import SwiftUI
+import AppKit
 import Foundation
+import os
 
 /// 播放历史条目
 struct PlayHistoryItem: Identifiable, Codable, Equatable, Hashable {
@@ -93,10 +95,48 @@ final class HistoryManager {
     private let fileURL: URL
     private let maxHistoryCount = 300 // 最多保留 300 条最近播放记录
 
-    private init() {
-        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
-        self.fileURL = docs.appendingPathComponent("play_history.json")
-        loadHistory()
+    private convenience init() {
+        let isRunningTests = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+        let targetURL: URL
+        if isRunningTests {
+            let baseDir = FileManager.default.temporaryDirectory
+                .appendingPathComponent("glMusic_tests_\(ProcessInfo.processInfo.processIdentifier)", isDirectory: true)
+            try? FileManager.default.createDirectory(at: baseDir, withIntermediateDirectories: true)
+            targetURL = baseDir.appendingPathComponent("play_history.json")
+        } else {
+            let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+            let appDir = appSupport.appendingPathComponent("glMusic", isDirectory: true)
+            try? FileManager.default.createDirectory(at: appDir, withIntermediateDirectories: true)
+            targetURL = appDir.appendingPathComponent("play_history.json")
+
+            // 一次性平滑迁移旧版 ~/Documents/play_history.json 至 Application Support/glMusic
+            if !FileManager.default.fileExists(atPath: targetURL.path),
+               let legacyDocs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first {
+                let legacyURL = legacyDocs.appendingPathComponent("play_history.json")
+                if FileManager.default.fileExists(atPath: legacyURL.path) {
+                    try? FileManager.default.copyItem(at: legacyURL, to: targetURL)
+                }
+            }
+        }
+        self.init(fileURL: targetURL, loadOnInit: !isRunningTests, observeTermination: !isRunningTests)
+    }
+
+    init(fileURL: URL, loadOnInit: Bool = true, observeTermination: Bool = false) {
+        self.fileURL = fileURL
+        if loadOnInit {
+            loadHistory()
+        }
+        if observeTermination {
+            NotificationCenter.default.addObserver(
+                forName: NSApplication.willTerminateNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.flushPendingSaveSync()
+                }
+            }
+        }
     }
 
     /// 记录歌曲播放（若已在历史中，则移到最前并更新时间和听歌次数）
@@ -167,13 +207,31 @@ final class HistoryManager {
         saveTask?.cancel()
         saveTask = Task.detached(priority: .background) {
             do {
-                let data = try JSONEncoder().encode(itemsToSave)
-                try data.write(to: targetURL, options: [.atomic])
+                try await Task.sleep(for: .milliseconds(500))
             } catch {
-                #if DEBUG
-                print("❌ 保存播放历史异步写入失败: \(error)")
-                #endif
+                return
             }
+            guard !Task.isCancelled else { return }
+            Self.writeHistoryData(itemsToSave, to: targetURL)
+        }
+    }
+
+    func flushPendingSaveSync() {
+        saveTask?.cancel()
+        saveTask = nil
+        Self.writeHistoryData(historyItems, to: fileURL)
+    }
+
+    private nonisolated static func writeHistoryData(_ items: [PlayHistoryItem], to targetURL: URL) {
+        do {
+            let parent = targetURL.deletingLastPathComponent()
+            if !FileManager.default.fileExists(atPath: parent.path) {
+                try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
+            }
+            let data = try JSONEncoder().encode(items)
+            try data.write(to: targetURL, options: [.atomic])
+        } catch {
+            AppLogger.storage.error("保存播放历史异步写入失败: \(error.localizedDescription, privacy: .public)")
         }
     }
 }

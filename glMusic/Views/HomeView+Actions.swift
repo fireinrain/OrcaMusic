@@ -1,4 +1,5 @@
 import SwiftUI
+import os
 
 extension HomeView {
     // MARK: - Keyboard Navigation (方向键与回车流畅切换与滚动)
@@ -166,7 +167,7 @@ extension HomeView {
                     }
                 }
             } catch {
-                print("加载歌单失败: \(error)")
+                AppLogger.ui.error("加载歌单失败: \(error.localizedDescription, privacy: .public)")
             }
         }
     }
@@ -193,7 +194,7 @@ extension HomeView {
                         await MainActor.run { player.play(song) }
                     }
                 } catch {
-                    print("❌ 加载 Banner 单曲失败: \(error)")
+                    AppLogger.ui.error("加载 Banner 单曲失败: \(error.localizedDescription, privacy: .public)")
                 }
             }
             return true
@@ -263,7 +264,7 @@ extension HomeView {
         } else if title.contains("歌单") {
             withAnimation(.easeInOut(duration: 0.22)) { selection = "playlist_\(targetId)" }
         } else {
-            print("⚠️ 未处理的 Banner: targetType=\(banner.targetType ?? -1), targetId=\(targetId), title=\(title)")
+            AppLogger.ui.debug("未处理的 Banner: targetType=\(banner.targetType ?? -1), targetId=\(targetId), title=\(title, privacy: .private)")
         }
     }
 }

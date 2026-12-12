@@ -15,47 +15,30 @@ struct DownloadButton: View {
     private var downloadManager: DownloadManager { DownloadManager.shared }
 
     var body: some View {
-        let status = downloadManager.downloadStatus(song.id)
+        // 离散状态门控：仅检查 Set 成员关系，绝不在此处读取 activeDownloads/downloadErrors，
+        // 避免下载进度每 200ms 刷新导致非下载行全列表级联重绘。
+        let isDownloaded = downloadManager.isDownloaded(song.id)
+        let isDownloading = !isDownloaded && downloadManager.isDownloading(song.id)
+        let isFailed = !isDownloaded && !isDownloading && downloadManager.isFailed(song.id)
 
         Button {
-            switch status {
-            case .downloaded:
+            if isDownloaded {
                 downloadManager.revealInFinder(song.id)
-            case .downloading:
-                break
-            case .waiting, .failed, .notDownloaded:
+            } else if !isDownloading {
                 downloadManager.downloadSong(song)
             }
         } label: {
             Group {
-                switch status {
-                case .downloading(let progress):
-                    ZStack {
-                        ProgressView()
-                            .controlSize(.mini)
-                    }
-                    .frame(width: iconSize + 4, height: iconSize + 4)
-                    .help("正在下载: %d%%".localized(with: Int(progress * 100)))
-
-                case .downloaded:
+                if isDownloaded {
                     Image(systemName: "arrow.down.circle.fill")
                         .font(.system(size: iconSize))
                         .foregroundStyle(themeManager.accentColor)
                         .help("已下载，支持离线播放 (右键更多操作)".localized)
-
-                case .failed(let err):
-                    Image(systemName: "exclamationmark.circle")
-                        .font(.system(size: iconSize))
-                        .foregroundStyle(.red)
-                        .help("下载失败: %@ (点击重试)".localized(with: err))
-
-                case .waiting:
-                    ProgressView()
-                        .controlSize(.mini)
-                        .frame(width: iconSize + 4, height: iconSize + 4)
-                        .help("准备下载中...".localized)
-
-                case .notDownloaded:
+                } else if isDownloading {
+                    ActiveDownloadProgressView(songId: song.id, iconSize: iconSize)
+                } else if isFailed {
+                    FailedDownloadIconView(songId: song.id, iconSize: iconSize)
+                } else {
                     Image(systemName: "arrow.down.circle")
                         .font(.system(size: iconSize))
                         .foregroundStyle(.secondary)
@@ -66,6 +49,42 @@ struct DownloadButton: View {
         }
         .buttonStyle(.plain)
         .modifier(OptionalContextMenuModifier(hasContextMenu: hasContextMenu, song: song))
+    }
+}
+
+private struct ActiveDownloadProgressView: View {
+    let songId: Int
+    let iconSize: CGFloat
+    private var downloadManager: DownloadManager { DownloadManager.shared }
+
+    var body: some View {
+        if let progress = downloadManager.activeDownloads[songId] {
+            ZStack {
+                ProgressView()
+                    .controlSize(.mini)
+            }
+            .frame(width: iconSize + 4, height: iconSize + 4)
+            .help("正在下载: %d%%".localized(with: Int(progress * 100)))
+        } else {
+            ProgressView()
+                .controlSize(.mini)
+                .frame(width: iconSize + 4, height: iconSize + 4)
+                .help("准备下载中...".localized)
+        }
+    }
+}
+
+private struct FailedDownloadIconView: View {
+    let songId: Int
+    let iconSize: CGFloat
+    private var downloadManager: DownloadManager { DownloadManager.shared }
+
+    var body: some View {
+        let err = downloadManager.downloadErrors[songId] ?? ""
+        Image(systemName: "exclamationmark.circle")
+            .font(.system(size: iconSize))
+            .foregroundStyle(.red)
+            .help("下载失败: %@ (点击重试)".localized(with: err))
     }
 }
 

@@ -8,7 +8,7 @@
 
 import Foundation
 import AppKit
-import NeteaseCloudMusicAPI
+@preconcurrency import NeteaseCloudMusicAPI
 
 // MARK: - Network Manager (原生直连 + 智能解灰)
 
@@ -16,7 +16,7 @@ final class NetworkManager: @unchecked Sendable {
     static let shared = NetworkManager()
 
     /// 官方原生 EAPI / WeAPI 直连客户端（无需本地 Node.js 3000 服务）
-    public let client: NCMClient
+    public private(set) var client: NCMClient
 
     /// 第三方智能换源解灰管理器（解决 VIP 试听 30s/45s 限制及无版权灰色歌曲）
     public let unblockManager: UnblockManager
@@ -24,15 +24,23 @@ final class NetworkManager: @unchecked Sendable {
     /// 智能解灰总开关
     public var autoUnblockEnabled: Bool = true
 
+    static func makeClient() -> NCMClient {
+        let newClient = NCMClient()
+        // 关闭 SDK 内部 autoUnblock，统一由 NetworkManager / PlayerManager 安全接管，避免 Cocoa 字典修改崩溃
+        newClient.autoUnblock = false
+        return newClient
+    }
+
+    func resetClientSession() {
+        client = Self.makeClient()
+    }
+
     private init() {
-        self.client = NCMClient()
+        self.client = Self.makeClient()
         self.unblockManager = UnblockManager()
 
         // 注册优质解灰音源（GD音乐台，支持全曲 320k 匹配）
         self.unblockManager.register(ServerUnblockSource.gd(name: "GD音乐台"))
-
-        // 关闭 SDK 内部 autoUnblock，统一由 NetworkManager / PlayerManager 安全接管，避免 Cocoa 字典修改崩溃
-        self.client.autoUnblock = false
 
         // 恢复保存的网易云 Cookie (从 Keychain 读取，支持从旧版 UserDefaults 自动平滑迁移)
         if let savedCookie = KeychainHelper.loadCookie(), !savedCookie.isEmpty {
@@ -52,7 +60,10 @@ final class NetworkManager: @unchecked Sendable {
 
     // MARK: - 内部解码工具
 
-    func decodeResponse<T: Codable>(_ response: APIResponse) throws -> T {
+    nonisolated func decodeResponse<T: Codable>(_ response: APIResponse, requireSuccessCode: Bool = true) throws -> T {
+        if requireSuccessCode, let code = response.body["code"] as? Int, code != 200 {
+            throw APIError.serverError(statusCode: code)
+        }
         let data = try JSONSerialization.data(withJSONObject: response.body)
         do {
             return try JSONDecoder().decode(T.self, from: data)

@@ -6,12 +6,11 @@
 //
 
 import SwiftUI
+import os
 
 struct PlaylistDetailView: View {
     let playlistId: Int
-    var onBack: (() -> Void)? = {
-        print("press back")
-    }
+    var onBack: (() -> Void)?
     @Environment(PlayerManager.self) private var player
     @Environment(ThemeManager.self) private var themeManager
 
@@ -177,7 +176,7 @@ struct PlaylistDetailView: View {
             playlist = detail
             songs = fetchedSongs
         } catch {
-            print("PlaylistDetail error: \(error)")
+            AppLogger.ui.error("PlaylistDetail 加载失败: \(error.localizedDescription, privacy: .public)")
         }
         isLoading = false
     }

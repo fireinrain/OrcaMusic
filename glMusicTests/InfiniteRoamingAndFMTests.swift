@@ -105,16 +105,20 @@ final class InfiniteRoamingAndFMTests: XCTestCase {
 
     @MainActor
     func testPlayerManagerInfiniteRoamingToggle() {
-        let player = PlayerManager()
+        let suiteName = "InfiniteRoamingTests.\(UUID().uuidString)"
+        let isolatedDefaults = UserDefaults(suiteName: suiteName)!
+        defer { isolatedDefaults.removePersistentDomain(forName: suiteName) }
+
+        let player = PlayerManager(userDefaults: isolatedDefaults)
         let initial = player.isInfiniteRoamingEnabled
 
         player.toggleInfiniteRoaming()
         XCTAssertEqual(player.isInfiniteRoamingEnabled, !initial)
-        XCTAssertEqual(UserDefaults.standard.bool(forKey: "isInfiniteRoamingEnabled"), !initial)
+        XCTAssertEqual(isolatedDefaults.bool(forKey: "isInfiniteRoamingEnabled"), !initial)
 
         player.toggleInfiniteRoaming()
         XCTAssertEqual(player.isInfiniteRoamingEnabled, initial)
-        XCTAssertEqual(UserDefaults.standard.bool(forKey: "isInfiniteRoamingEnabled"), initial)
+        XCTAssertEqual(isolatedDefaults.bool(forKey: "isInfiniteRoamingEnabled"), initial)
     }
 
     @MainActor

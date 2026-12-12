@@ -11,9 +11,9 @@ import SwiftUI
 // MARK: - 1. 播放音乐 Intent
 
 struct PlayMusicIntent: AppIntent {
-    static var title: LocalizedStringResource = "播放音乐"
-    static var description = IntentDescription("在 glMusic 中开始或恢复播放音乐")
-    static var openAppWhenRun: Bool = false
+    static let title: LocalizedStringResource = "播放音乐"
+    static let description = IntentDescription("在 glMusic 中开始或恢复播放音乐")
+    static let openAppWhenRun: Bool = false
 
     @MainActor
     func perform() async throws -> some IntentResult & ProvidesDialog {
@@ -34,9 +34,9 @@ struct PlayMusicIntent: AppIntent {
 // MARK: - 2. 暂停音乐 Intent
 
 struct PauseMusicIntent: AppIntent {
-    static var title: LocalizedStringResource = "暂停音乐"
-    static var description = IntentDescription("暂停 glMusic 当前播放")
-    static var openAppWhenRun: Bool = false
+    static let title: LocalizedStringResource = "暂停音乐"
+    static let description = IntentDescription("暂停 glMusic 当前播放")
+    static let openAppWhenRun: Bool = false
 
     @MainActor
     func perform() async throws -> some IntentResult & ProvidesDialog {
@@ -51,9 +51,9 @@ struct PauseMusicIntent: AppIntent {
 // MARK: - 3. 播放/暂停切换 Intent
 
 struct TogglePlayPauseIntent: AppIntent {
-    static var title: LocalizedStringResource = "播放或暂停"
-    static var description = IntentDescription("切换 glMusic 的播放或暂停状态")
-    static var openAppWhenRun: Bool = false
+    static let title: LocalizedStringResource = "播放或暂停"
+    static let description = IntentDescription("切换 glMusic 的播放或暂停状态")
+    static let openAppWhenRun: Bool = false
 
     @MainActor
     func perform() async throws -> some IntentResult & ProvidesDialog {
@@ -72,9 +72,9 @@ struct TogglePlayPauseIntent: AppIntent {
 // MARK: - 4. 下一首 Intent
 
 struct NextTrackIntent: AppIntent {
-    static var title: LocalizedStringResource = "下一首"
-    static var description = IntentDescription("跳至下一首歌曲")
-    static var openAppWhenRun: Bool = false
+    static let title: LocalizedStringResource = "下一首"
+    static let description = IntentDescription("跳至下一首歌曲")
+    static let openAppWhenRun: Bool = false
 
     @MainActor
     func perform() async throws -> some IntentResult & ProvidesDialog {
@@ -93,9 +93,9 @@ struct NextTrackIntent: AppIntent {
 // MARK: - 5. 上一首 Intent
 
 struct PreviousTrackIntent: AppIntent {
-    static var title: LocalizedStringResource = "上一首"
-    static var description = IntentDescription("返回上一首歌曲")
-    static var openAppWhenRun: Bool = false
+    static let title: LocalizedStringResource = "上一首"
+    static let description = IntentDescription("返回上一首歌曲")
+    static let openAppWhenRun: Bool = false
 
     @MainActor
     func perform() async throws -> some IntentResult & ProvidesDialog {
@@ -114,9 +114,9 @@ struct PreviousTrackIntent: AppIntent {
 // MARK: - 6. 播放每日推荐 Intent
 
 struct PlayDailyRecommendIntent: AppIntent {
-    static var title: LocalizedStringResource = "播放每日推荐"
-    static var description = IntentDescription("在 glMusic 中自动播放今日推荐歌单")
-    static var openAppWhenRun: Bool = false
+    static let title: LocalizedStringResource = "播放每日推荐"
+    static let description = IntentDescription("在 glMusic 中自动播放今日推荐歌单")
+    static let openAppWhenRun: Bool = false
 
     @MainActor
     func perform() async throws -> some IntentResult & ProvidesDialog {
@@ -142,9 +142,9 @@ struct PlayDailyRecommendIntent: AppIntent {
 // MARK: - 7. 播放我喜欢的音乐 Intent
 
 struct PlayLikedMusicIntent: AppIntent {
-    static var title: LocalizedStringResource = "播放我喜欢的音乐"
-    static var description = IntentDescription("在 glMusic 中播放我喜欢的音乐歌单")
-    static var openAppWhenRun: Bool = false
+    static let title: LocalizedStringResource = "播放我喜欢的音乐"
+    static let description = IntentDescription("在 glMusic 中播放我喜欢的音乐歌单")
+    static let openAppWhenRun: Bool = false
 
     @MainActor
     func perform() async throws -> some IntentResult & ProvidesDialog {

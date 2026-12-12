@@ -6,6 +6,7 @@
 //
 
 import SwiftUI
+import os
 
 struct RadioDetailView: View {
     let radioId: Int
@@ -15,7 +16,6 @@ struct RadioDetailView: View {
     @State private var radio: APIDJRadio?
     @State private var programs: [APIDJProgram] = []
     @State private var isLoading = true
-    @State private var hoveredProgramId: Int?
     @State private var isShowingFullDesc = false
 
     private var songs: [APISong] {
@@ -51,12 +51,10 @@ struct RadioDetailView: View {
                                     program: item.element,
                                     index: item.index + 1,
                                     isPlaying: player.currentSong?.id == item.element.mainSong?.id,
-                                    isHovered: hoveredProgramId == item.element.id,
                                     onPlay: {
                                         playProgram(at: item.index)
                                     }
                                 )
-                                .onHover { isHovered in hoveredProgramId = isHovered ? item.element.id : nil }
                                 .onTapGesture(count: 2) {
                                     playProgram(at: item.index)
                                 }
@@ -236,7 +234,7 @@ struct RadioDetailView: View {
             radio = fetchedRadio
             programs = fetchedProgs
         } catch {
-            print("❌ 加载电台详情失败: \(error)")
+            AppLogger.ui.error("加载电台详情失败: \(error.localizedDescription, privacy: .public)")
         }
         isLoading = false
     }

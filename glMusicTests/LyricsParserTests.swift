@@ -3,6 +3,7 @@ import XCTest
 
 final class LyricsParserTests: XCTestCase {
 
+    @MainActor
     func testStandardLrcParsing() {
         let lrcContent = """
         [00:01.00]第一行歌词
@@ -23,6 +24,7 @@ final class LyricsParserTests: XCTestCase {
         XCTAssertEqual(lines[2].text, "第三行歌词带毫秒")
     }
 
+    @MainActor
     func testLrcTranslationAttachment() {
         let lrcContent = """
         [00:02.00]Hello world
@@ -40,6 +42,7 @@ final class LyricsParserTests: XCTestCase {
         XCTAssertEqual(lines[1].translation, "早上好")
     }
 
+    @MainActor
     func testYrcWordLevelParsing() {
         let yrcContent = """
         [1000,3000](1000,500)你(1500,500)好(2000,2000)世界
@@ -63,6 +66,7 @@ final class LyricsParserTests: XCTestCase {
         XCTAssertEqual(line.words[1].duration, 0.5, accuracy: 0.01)
     }
 
+    @MainActor
     func testFindLyricIndex() {
         let lines = [
             LyricLine(time: 2.0, text: "Line 1"),
@@ -83,6 +87,7 @@ final class LyricsParserTests: XCTestCase {
         XCTAssertEqual(LyricsService.shared.findLyricIndex(at: 12.0, in: lines, currentIndex: 1), 2)
     }
 
+    @MainActor
     func testLrcOffsetParsing() {
         let lrcContent = """
         [offset:500]
@@ -96,6 +101,7 @@ final class LyricsParserTests: XCTestCase {
         XCTAssertEqual(lines[1].time, 6.0, accuracy: 0.01)
     }
 
+    @MainActor
     func testYrcOffsetParsing() {
         let yrcContent = """
         [offset:-200]

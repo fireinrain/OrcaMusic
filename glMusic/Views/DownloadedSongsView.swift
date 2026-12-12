@@ -12,7 +12,6 @@ struct DownloadedSongsView: View {
     @Environment(ThemeManager.self) private var themeManager
     @State private var downloadManager = DownloadManager.shared
     @State private var searchText: String = ""
-    @State private var hoveredSongId: Int?
     @State private var showClearConfirm: Bool = false
     @State private var filterMode: FilterMode = .all
     @State private var isDragTargeted: Bool = false
@@ -101,10 +100,8 @@ struct DownloadedSongsView: View {
                             DownloadedSongRow(
                                 song: item.element,
                                 index: item.index + 1,
-                                isHovered: hoveredSongId == item.element.id,
                                 onPlay: { playSong(item.element) }
                             )
-                            .onHover { isHovered in hoveredSongId = isHovered ? item.element.id : nil }
                             .onTapGesture {
                                 playSong(item.element)
                             }

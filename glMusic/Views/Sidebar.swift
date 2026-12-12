@@ -6,6 +6,7 @@
 //
 
 import SwiftUI
+import os
 
 struct Sidebar: View {
     let items = SideBar.items
@@ -340,7 +341,7 @@ struct Sidebar: View {
                 }
             }
         } catch {
-            print("检查登录状态失败: \(error)")
+            AppLogger.network.error("检查登录状态失败: \(error.localizedDescription, privacy: .public)")
         }
     }
 
@@ -352,7 +353,7 @@ struct Sidebar: View {
             userPlaylists = all.filter { $0.userId == uid }
             subscribedPlaylists = all.filter { $0.userId != uid }
         } catch {
-            print("加载用户歌单失败: \(error)")
+            AppLogger.ui.error("加载用户歌单失败: \(error.localizedDescription, privacy: .public)")
         }
     }
 }

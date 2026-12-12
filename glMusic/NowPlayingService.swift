@@ -55,9 +55,21 @@ final class NowPlayingService {
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
     }
 
+    /// 清除当前媒体中心的残留封面
+    func clearArtwork() {
+        guard var info = MPNowPlayingInfoCenter.default().nowPlayingInfo else { return }
+        info.removeValue(forKey: MPMediaItemPropertyArtwork)
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+    }
+
     /// 异步预生成高斯模糊背景小图 (140x140，基于 CGImage 硬件直读，消除 TIFF 格式转换与大内存分配)
     nonisolated static func generateBlurredArtwork(from image: NSImage) -> NSImage? {
-        guard let coreGraphicsImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
+        guard let coreGraphicsImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil),
+              let cgImage = generateBlurredCGImage(from: coreGraphicsImage) else { return nil }
+        return NSImage(cgImage: cgImage, size: NSSize(width: 140.0, height: 140.0))
+    }
+
+    nonisolated static func generateBlurredCGImage(from coreGraphicsImage: CGImage) -> CGImage? {
         let ciImage = CIImage(cgImage: coreGraphicsImage)
 
         let extent = ciImage.extent
@@ -75,8 +87,7 @@ final class NowPlayingService {
         guard let output = filter.outputImage else { return nil }
         let cropped = output.cropped(to: CGRect(x: 0, y: 0, width: targetSize, height: targetSize))
 
-        guard let cgImage = ciContext.createCGImage(cropped, from: cropped.extent) else { return nil }
-        return NSImage(cgImage: cgImage, size: NSSize(width: targetSize, height: targetSize))
+        return ciContext.createCGImage(cropped, from: cropped.extent)
     }
 
     /// 注册系统原生控制中心/锁屏/键盘多媒体按键响应
@@ -89,6 +100,13 @@ final class NowPlayingService {
         onSeek: @escaping @MainActor (TimeInterval) -> Void
     ) {
         let center = MPRemoteCommandCenter.shared()
+
+        center.playCommand.removeTarget(nil)
+        center.pauseCommand.removeTarget(nil)
+        center.togglePlayPauseCommand.removeTarget(nil)
+        center.nextTrackCommand.removeTarget(nil)
+        center.previousTrackCommand.removeTarget(nil)
+        center.changePlaybackPositionCommand.removeTarget(nil)
 
         center.playCommand.isEnabled = true
         center.playCommand.addTarget { _ in

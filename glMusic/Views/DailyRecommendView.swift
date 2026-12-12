@@ -6,6 +6,7 @@
 //
 
 import SwiftUI
+import os
 
 struct DailyRecommendView: View {
     @Environment(PlayerManager.self) private var player
@@ -170,7 +171,7 @@ struct DailyRecommendView: View {
                 songs = try await NetworkManager.shared.dailyRecommendSongs()
             }
         } catch {
-            print("加载每日推荐失败: \(error)")
+            AppLogger.ui.error("加载每日推荐失败: \(error.localizedDescription, privacy: .public)")
             errorMessage = "获取每日推荐失败，请确认是否已登录".localized
         }
         isLoading = false

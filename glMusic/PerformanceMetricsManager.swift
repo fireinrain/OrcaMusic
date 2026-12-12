@@ -10,8 +10,8 @@ import MetricKit
 import os
 
 /// 线上与开发期真实性能度量管理器 (基于系统级 MetricKit，监控启动耗时、主线程 Hangs、滚动 Hitch 掉帧比率与内存峰值)
-final class PerformanceMetricsManager: NSObject, MXMetricManagerSubscriber, @unchecked Sendable {
-    nonisolated static let shared = PerformanceMetricsManager()
+nonisolated final class PerformanceMetricsManager: NSObject, MXMetricManagerSubscriber, @unchecked Sendable {
+    static let shared = PerformanceMetricsManager()
     private let logger = Logger(subsystem: "com.golove.glMusic", category: "PerformanceMetrics")
 
     private override init() {

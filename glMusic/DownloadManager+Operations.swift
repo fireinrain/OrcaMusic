@@ -7,6 +7,7 @@
 
 import Foundation
 import SwiftUI
+import os
 
 extension DownloadManager {
     // MARK: - Download Operations & Queue Control
@@ -37,23 +38,35 @@ extension DownloadManager {
     }
 
     func processQueue() {
-        while activeSongIds.count < maxConcurrentDownloads && !waitingQueue.isEmpty {
-            let song = waitingQueue.removeFirst()
+        while activeSongIds.count < maxConcurrentDownloads && waitingQueueHeadIndex < waitingQueue.count {
+            let song = waitingQueue[waitingQueueHeadIndex]
+            waitingQueueHeadIndex += 1
+            if waitingQueueHeadIndex >= waitingQueue.count {
+                waitingQueue.removeAll(keepingCapacity: false)
+                waitingQueueHeadIndex = 0
+            } else if waitingQueueHeadIndex > 64 {
+                waitingQueue.removeFirst(waitingQueueHeadIndex)
+                waitingQueueHeadIndex = 0
+            }
+
             waitingSongIds.remove(song.id)
             activeSongIds.insert(song.id)
             updateDownloadingSongIds()
 
             self.activeDownloads[song.id] = 0.02
-            self.downloadErrors.removeValue(forKey: song.id)
+            clearDownloadError(for: song.id)
 
-            Task {
-                await startDownloadTask(for: song)
+            setupTasks[song.id]?.cancel()
+            setupTasks[song.id] = Task { [weak self] in
+                await self?.startDownloadTask(for: song)
             }
         }
     }
 
     func finishActiveTask(for songId: Int) {
         lastProgressReportTime.removeValue(forKey: songId)
+        _ = delegateProgressThrottle.withLock { $0.removeValue(forKey: songId) }
+        setupTasks.removeValue(forKey: songId)
         guard activeSongIds.remove(songId) != nil else { return }
         updateDownloadingSongIds()
         pendingItems.removeValue(forKey: songId)
@@ -62,21 +75,23 @@ extension DownloadManager {
     }
 
     func startDownloadTask(for song: APISong) async {
+        defer { setupTasks.removeValue(forKey: song.id) }
         do {
-            // 1. 获取音频 URL（优先最高品质 lossless → exhigh → standard，灰色歌曲 Unblock 匹配）
+            // 1. 获取音频 URL（优先 lossless → exhigh → standard，songURLWithSpec 内部已含 VIP 换源匹配）
             var urlStr = try await NetworkManager.shared.songURL(id: song.id, level: "lossless")
-            if urlStr == nil || urlStr?.isEmpty == true {
+            if (urlStr == nil || urlStr?.isEmpty == true) && !Task.isCancelled {
                 urlStr = try await NetworkManager.shared.songURL(id: song.id, level: "exhigh")
             }
-            if urlStr == nil || urlStr?.isEmpty == true {
+            if (urlStr == nil || urlStr?.isEmpty == true) && !Task.isCancelled {
                 urlStr = try await NetworkManager.shared.songURL(id: song.id, level: "standard")
             }
-            if urlStr == nil || urlStr?.isEmpty == true {
-                urlStr = try await NetworkManager.shared.songURLMatch(id: song.id)
-            }
+
+            guard !Task.isCancelled, activeSongIds.contains(song.id) else { return }
 
             guard let finalUrl = urlStr, !finalUrl.isEmpty,
-                  let remoteAudioURL = URL(string: finalUrl) else {
+                  let remoteAudioURL = URL(string: finalUrl),
+                  let scheme = remoteAudioURL.scheme?.lowercased(),
+                  scheme == "https" || scheme == "http" else {
                 throw NSError(
                     domain: "DownloadManager",
                     code: -1,
@@ -84,44 +99,47 @@ extension DownloadManager {
                 )
             }
 
-            // 检查在此异步网络阶段是否已被用户取消
-            guard activeSongIds.contains(song.id) else { return }
-
             // 2. 推断音频文件扩展名
             let ext = remoteAudioURL.pathExtension.isEmpty ? "mp3" : remoteAudioURL.pathExtension
             let safeTitle = sanitizeFileName("\(song.id)_\(song.name) - \(song.displayArtist)")
             let audioFileName = "\(safeTitle).\(ext)"
             let audioDestination = downloadsDirectory.appendingPathComponent(audioFileName)
 
-            // 3. 异步下载歌词并保存为本地 .lrc 文件
-            var lyricFileName: String?
-            if let lyricResp = try? await NetworkManager.shared.lyrics(id: song.id),
-               let lrcText = lyricResp.lrc?.lyric, !lrcText.isEmpty {
-                let lrcName = "\(song.id)_\(sanitizeFileName(song.name)).lrc"
-                let lrcURL = downloadsDirectory.appendingPathComponent(lrcName)
+            // 3. 并行拉取歌词与封面，不串行阻塞下载队列槽位
+            let dirURL = downloadsDirectory
+            let songName = song.name
+            let coverUrlStr = song.coverUrl
+            async let lyricTask: String? = {
+                guard let lyricResp = try? await NetworkManager.shared.lyrics(id: song.id),
+                      !Task.isCancelled,
+                      let lrcText = lyricResp.lrc?.lyric, !lrcText.isEmpty else {
+                    return nil
+                }
+                let lrcName = "\(song.id)_\(Self.sanitizeFileName(songName)).lrc"
+                let lrcURL = dirURL.appendingPathComponent(lrcName)
                 try? lrcText.write(to: lrcURL, atomically: true, encoding: .utf8)
-                lyricFileName = lrcName
-
-                // 若有双语翻译歌词，一并保存
                 if let transText = lyricResp.tlyric?.lyric, !transText.isEmpty {
-                    let transURL = downloadsDirectory.appendingPathComponent("\(song.id)_trans.lrc")
+                    let transURL = dirURL.appendingPathComponent("\(song.id)_trans.lrc")
                     try? transText.write(to: transURL, atomically: true, encoding: .utf8)
                 }
-            }
-
-            // 4. 异步下载封面并保存为本地图片
-            var coverFileName: String?
-            if let coverUrlStr = song.coverUrl, let coverRemoteURL = URL(string: coverUrlStr) {
-                if let (coverData, _) = try? await URLSession.shared.data(from: coverRemoteURL) {
-                    let covName = "\(song.id)_cover.jpg"
-                    let covURL = downloadsDirectory.appendingPathComponent(covName)
-                    try? coverData.write(to: covURL)
-                    coverFileName = covName
+                return lrcName
+            }()
+            async let coverTask: String? = {
+                guard let coverUrlStr, let coverRemoteURL = URL(string: coverUrlStr),
+                      let (coverData, _) = try? await URLSession.shared.data(from: coverRemoteURL),
+                      !Task.isCancelled else {
+                    return nil
                 }
-            }
+                let covName = "\(song.id)_cover.jpg"
+                let covURL = dirURL.appendingPathComponent(covName)
+                try? coverData.write(to: covURL, options: .atomic)
+                return covName
+            }()
+
+            let (lyricFileName, coverFileName) = await (lyricTask, coverTask)
 
             // 再次检查在此异步网络阶段是否已被用户取消
-            guard activeSongIds.contains(song.id) else { return }
+            guard !Task.isCancelled, activeSongIds.contains(song.id) else { return }
 
             // 5. 构建元数据模型
             let downloadedSong = DownloadedSong(
@@ -147,33 +165,40 @@ extension DownloadManager {
 
             task.resume()
         } catch {
+            guard !Task.isCancelled, activeSongIds.contains(song.id) else { return }
             self.activeDownloads.removeValue(forKey: song.id)
-            self.downloadErrors[song.id] = error.localizedDescription
+            setDownloadError(error.localizedDescription, for: song.id)
             finishActiveTask(for: song.id)
         }
     }
 
     func cancelDownload(_ songId: Int) {
-        waitingQueue.removeAll(where: { $0.id == songId })
+        if waitingQueueHeadIndex < waitingQueue.count {
+            let activeSlice = waitingQueue[waitingQueueHeadIndex...]
+            if activeSlice.contains(where: { $0.id == songId }) {
+                waitingQueue = activeSlice.filter { $0.id != songId }
+                waitingQueueHeadIndex = 0
+            }
+        }
         waitingSongIds.remove(songId)
         updateDownloadingSongIds()
         lastProgressReportTime.removeValue(forKey: songId)
+        _ = delegateProgressThrottle.withLock { $0.removeValue(forKey: songId) }
 
+        setupTasks.removeValue(forKey: songId)?.cancel()
         let task = downloadTasks.removeValue(forKey: songId)
         pendingItems.removeValue(forKey: songId)
         task?.cancel()
 
         activeDownloads.removeValue(forKey: songId)
-        downloadErrors.removeValue(forKey: songId)
+        clearDownloadError(for: songId)
         finishActiveTask(for: songId)
     }
 
     // MARK: - Deletion & Management
 
     func deleteDownload(_ songId: Int) {
-        if let idx = downloadedSongs.firstIndex(where: { $0.id == songId }) {
-            guard downloadedSongs.indices.contains(idx) else { return }
-            let song = downloadedSongs[idx]
+        if let song = downloadedSongsById[songId] {
             // 删除音频
             let audioURL = downloadsDirectory.appendingPathComponent(song.fileName)
             try? FileManager.default.removeItem(at: audioURL)
@@ -187,7 +212,7 @@ extension DownloadManager {
             if let cov = song.localCoverName {
                 try? FileManager.default.removeItem(at: downloadsDirectory.appendingPathComponent(cov))
             }
-            downloadedSongs.remove(at: idx)
+            removeDownloadedSong(id: songId)
             saveMetadata()
         }
     }
@@ -205,12 +230,12 @@ extension DownloadManager {
                 try? FileManager.default.removeItem(at: downloadsDirectory.appendingPathComponent(cov))
             }
         }
-        downloadedSongs.removeAll()
+        clearDownloadedSongs()
         saveMetadata()
     }
 
     func revealInFinder(_ songId: Int) {
-        if let song = downloadedSongs.first(where: { $0.id == songId }) {
+        if let song = downloadedSongsById[songId] {
             let fileURL = downloadsDirectory.appendingPathComponent(song.fileName)
             if FileManager.default.fileExists(atPath: fileURL.path) {
                 NSWorkspace.shared.activateFileViewerSelecting([fileURL])

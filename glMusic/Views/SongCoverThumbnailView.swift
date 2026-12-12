@@ -27,13 +27,16 @@ struct SongCoverThumbnailView: View {
     @State private var thumbnailImage: NSImage?
     @State private var currentTask: Task<Void, Never>?
 
-    private var cacheKey: String {
-        "song_\(songId)_\(Int(size * 2))"
+    private var effectiveCacheKey: String {
+        if let local = DownloadManager.shared.localCoverURL(for: songId) {
+            return ImagePipelineManager.cacheKey(for: local.path, targetSize: size, scale: 2.0)
+        }
+        return ImagePipelineManager.cacheKey(for: coverUrl ?? "", targetSize: size, scale: 2.0)
     }
 
     var body: some View {
         Group {
-            if let img = thumbnailImage ?? SongThumbnailCache.shared.image(forKey: cacheKey) {
+            if let img = thumbnailImage ?? SongThumbnailCache.shared.image(forKey: effectiveCacheKey) {
                 Image(nsImage: img)
                     .resizable()
                     .aspectRatio(contentMode: .fill)
@@ -66,7 +69,8 @@ struct SongCoverThumbnailView: View {
 
     private func startLoading() {
         // 1. 优先内存快查 (0ms 瞬时渲染)
-        if let cached = SongThumbnailCache.shared.image(forKey: cacheKey) {
+        let key = effectiveCacheKey
+        if let cached = SongThumbnailCache.shared.image(forKey: key) {
             thumbnailImage = cached
             return
         }
@@ -82,23 +86,21 @@ struct SongCoverThumbnailView: View {
 
             guard !Task.isCancelled else { return }
 
-            // 3. 检查本地封面
-            let localCover = DownloadManager.shared.localCoverURL(for: songId)
-            let targetPixelSize = size * 2
-
-            if let local = localCover {
-                let img = await Task.detached(priority: .userInitiated) { () -> NSImage? in
-                    guard let cgThumb = downsample(url: local, maxPixelSize: targetPixelSize) else { return nil }
-                    return NSImage(cgImage: cgThumb, size: CGSize(width: size, height: size))
+            // 3. 检查本地封面（通过 CGImage Sendable 跨线程回传，不重复双份写入 NSCache）
+            if let local = DownloadManager.shared.localCoverURL(for: songId) {
+                let targetPixelSize = max(32, size * 2)
+                let cgThumb = await Task.detached(priority: .userInitiated) { () -> CGImage? in
+                    downsample(url: local, maxPixelSize: targetPixelSize)
                 }.value
 
-                guard !Task.isCancelled, let finalImage = img else { return }
-                SongThumbnailCache.shared.setImage(finalImage, forKey: cacheKey)
+                guard !Task.isCancelled, let cgThumb else { return }
+                let finalImage = NSImage(cgImage: cgThumb, size: CGSize(width: size, height: size))
+                SongThumbnailCache.shared.setImage(finalImage, forKey: key)
                 self.thumbnailImage = finalImage
                 return
             }
 
-            // 4. 通过管道加载网络图片 (后台硬解 + 去重 + 限流 + 取消联动)
+            // 4. 通过管道加载网络图片 (ImagePipelineManager 内部已统一缓存，不二次复制缓存)
             if let remote = coverUrl, !remote.isEmpty {
                 let img = await ImagePipelineManager.shared.loadImage(
                     for: remote,
@@ -106,7 +108,6 @@ struct SongCoverThumbnailView: View {
                     scale: 2.0
                 )
                 guard !Task.isCancelled, let finalImage = img else { return }
-                SongThumbnailCache.shared.setImage(finalImage, forKey: cacheKey)
                 self.thumbnailImage = finalImage
             }
         }
@@ -128,9 +129,12 @@ struct CachedAsyncCoverView: View {
     @State private var coverImage: NSImage?
     @State private var loadTask: Task<Void, Never>?
 
+    private var effectiveTargetSize: CGFloat {
+        max(targetSize, customHeight ?? targetSize)
+    }
+
     private var cacheKey: String {
-        let pixelSize = max(targetSize, customHeight ?? targetSize) * 2
-        return "cover_\(urlString ?? "")_\(Int(pixelSize))"
+        ImagePipelineManager.cacheKey(for: urlString ?? "", targetSize: effectiveTargetSize, scale: 2.0)
     }
 
     private var baseContent: some View {
@@ -205,10 +209,10 @@ struct CachedAsyncCoverView: View {
 
             guard !Task.isCancelled else { return }
 
-            // 3. 通过后台 ImagePipelineManager 统一加载、下采样与后台解码
+            // 3. 通过后台 ImagePipelineManager 统一加载、下采样与后台解码（尺寸与 cacheKey 保持一致）
             let img = await ImagePipelineManager.shared.loadImage(
                 for: urlString,
-                targetSize: targetSize,
+                targetSize: effectiveTargetSize,
                 scale: 2.0
             )
 

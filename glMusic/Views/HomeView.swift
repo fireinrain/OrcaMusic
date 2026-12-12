@@ -6,6 +6,7 @@
 //
 
 import SwiftUI
+import os
 
 struct HomeView: View {
     @Binding var selection: String?
@@ -52,7 +53,9 @@ struct HomeView: View {
                             ScrollViewReader { bannerProxy in
                                 ScrollView(.horizontal, showsIndicators: false) {
                                     HStack(spacing: 20) {
-                                        ForEach(Array(banners.enumerated()), id: \.offset) { idx, banner in
+                                        ForEach(banners.indexed(), id: \.index) { item in
+                                            let idx = item.index
+                                            let banner = item.element
                                             FeaturedBannerCard(
                                                 banner: banner,
                                                 isFocused: focusedId == "banner_\(idx)"
@@ -90,7 +93,9 @@ struct HomeView: View {
                                 ScrollViewReader { playlistProxy in
                                     ScrollView(.horizontal, showsIndicators: false) {
                                         HStack(spacing: 18) {
-                                            ForEach(Array(playlists.enumerated()), id: \.offset) { idx, playlist in
+                                            ForEach(playlists.indexed(), id: \.index) { item in
+                                                let idx = item.index
+                                                let playlist = item.element
                                                 PlaylistCard(
                                                     playlist: playlist,
                                                     isFocused: focusedId == "playlist_\(idx)"
@@ -128,7 +133,9 @@ struct HomeView: View {
                             VStack(alignment: .leading, spacing: 14) {
                                 sectionHeader("新歌速递".localized)
                                 LazyVGrid(columns: songColumns, spacing: 4) {
-                                    ForEach(Array(newSongs.prefix(12).enumerated()), id: \.offset) { idx, song in
+                                    ForEach(newSongs.prefix(12).indexed(), id: \.index) { item in
+                                        let idx = item.index
+                                        let song = item.element
                                         Button {
                                             focusedId = "song_\(idx)"
                                             player.play(song)
@@ -232,7 +239,7 @@ struct HomeView: View {
             if banners.isEmpty {
                 errorMsg = "无法连接到 API 服务\n请确认 127.0.0.1:3000 已启动".localized
             }
-            print("HomeView error: \(error)")
+            AppLogger.ui.error("HomeView 加载失败: \(error.localizedDescription, privacy: .public)")
         }
         isLoading = false
     }

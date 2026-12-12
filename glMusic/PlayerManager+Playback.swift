@@ -7,6 +7,7 @@
 
 import SwiftUI
 import AVFoundation
+import os
 import NeteaseCloudMusicAPI
 
 extension PlayerManager {
@@ -16,14 +17,18 @@ extension PlayerManager {
     func pause() {
         cancelCrossfade()
         currentPlaybackTask?.cancel()
+        qualityReloadTask?.cancel()
+        volumeFadeTask?.cancel()
         if player.timeControlStatus == .playing && player.volume > 0.05 {
             let startVol = player.volume
-            Task { @MainActor [weak self] in
+            volumeFadeTask = Task { @MainActor [weak self] in
                 guard let self = self else { return }
                 for step in 1...3 {
-                    self.player.volume = startVol * Float(3 - step) / 3.0
                     try? await Task.sleep(for: .milliseconds(5))
+                    guard !Task.isCancelled, !self.isPlaying else { return }
+                    self.player.volume = startVol * Float(3 - step) / 3.0
                 }
+                guard !Task.isCancelled, !self.isPlaying else { return }
                 self.player.pause()
                 self.player.volume = Float(self.volume)
             }
@@ -35,18 +40,21 @@ extension PlayerManager {
     }
 
     func resume() {
+        volumeFadeTask?.cancel()
         let targetVol = Float(volume)
         player.volume = 0
         player.play()
         isPlaying = true
         updateNowPlaying()
         if targetVol > 0 {
-            Task { @MainActor [weak self] in
+            volumeFadeTask = Task { @MainActor [weak self] in
                 guard let self = self else { return }
                 for step in 1...4 {
                     try? await Task.sleep(for: .milliseconds(6))
+                    guard !Task.isCancelled, self.isPlaying else { return }
                     self.player.volume = targetVol * Float(step) / 4.0
                 }
+                guard !Task.isCancelled, self.isPlaying else { return }
                 self.player.volume = targetVol
             }
         }
@@ -91,6 +99,8 @@ extension PlayerManager {
 
             if atEnd {
                 currentTime = 0
+                currentSecond = 0
+                sliderProgress = 0
                 currentLyricIndex = 0
                 player.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] finished in
                     Task { @MainActor [weak self] in
@@ -125,13 +135,20 @@ extension PlayerManager {
                 currentIndex = nextIndex
                 play(playlist[currentIndex])
             } else {
-                Task { @MainActor [weak self] in
+                nextStepTask?.cancel()
+                nextStepTask = Task { @MainActor [weak self] in
                     guard let self = self else { return }
-                    if let newSongs = try? await NetworkManager.shared.personalFm(), !newSongs.isEmpty {
-                        self.playlist.append(contentsOf: newSongs)
-                        self.currentIndex = nextIndex
-                        if self.playlist.indices.contains(self.currentIndex) {
-                            self.play(self.playlist[self.currentIndex])
+                    if let newSongs = try? await NetworkManager.shared.personalFm(),
+                       !Task.isCancelled,
+                       !newSongs.isEmpty,
+                       self.isPersonalFM {
+                        let existing = Set(self.playlist.map(\.id))
+                        let uniqueNew = newSongs.filter { !existing.contains($0.id) }
+                        if !uniqueNew.isEmpty {
+                            self.playlist.append(contentsOf: uniqueNew)
+                            let targetIdx = min(nextIndex, self.playlist.count - 1)
+                            self.currentIndex = targetIdx
+                            self.play(self.playlist[targetIdx])
                         }
                     }
                 }
@@ -146,13 +163,15 @@ extension PlayerManager {
             let seedSong = currentSong ?? playlist.last!
             let queueIds = Set(playlist.map(\.id))
             let playlistId = currentPlaylistId
-            Task { @MainActor [weak self] in
+            nextStepTask?.cancel()
+            nextStepTask = Task { @MainActor [weak self] in
                 guard let self = self else { return }
                 let roaming = await NetworkManager.shared.fetchInfiniteRoamingSongs(
                     seedSong: seedSong,
                     playlistId: playlistId,
                     excludeSongIds: queueIds
                 )
+                guard !Task.isCancelled, self.currentSong?.id == seedSong.id else { return }
                 if !roaming.isEmpty {
                     let existing = Set(self.playlist.map(\.id))
                     let toAdd = roaming.filter { !existing.contains($0.id) }
@@ -173,7 +192,19 @@ extension PlayerManager {
         }
 
         if isShuffled {
-            currentIndex = Int.random(in: 0..<playlist.count)
+            let targetIdx: Int
+            if playlist.count == 1 {
+                targetIdx = 0
+            } else if let cached = nextShuffledIndex,
+                      playlist.indices.contains(cached),
+                      cached != currentIndex {
+                targetIdx = cached
+            } else {
+                let otherIndices = playlist.indices.filter { $0 != currentIndex }
+                targetIdx = otherIndices.randomElement() ?? 0
+            }
+            nextShuffledIndex = nil
+            currentIndex = targetIdx
         } else {
             let nextIndex = currentIndex + 1
             currentIndex = (nextIndex >= 0 && nextIndex < playlist.count) ? nextIndex : 0
@@ -186,6 +217,8 @@ extension PlayerManager {
         if currentTime > 3 {
             player.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero)
             currentTime = 0
+            currentSecond = 0
+            sliderProgress = 0
             currentLyricIndex = 0
             updateNowPlaying()
             return
@@ -198,6 +231,8 @@ extension PlayerManager {
             } else {
                 player.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero)
                 currentTime = 0
+                currentSecond = 0
+                sliderProgress = 0
                 currentLyricIndex = 0
                 updateNowPlaying()
             }
@@ -227,64 +262,96 @@ extension PlayerManager {
 
     func reloadCurrentSongWithNewQuality() async {
         guard let song = currentSong, song.id > 0 else { return }
+        let sessionId = currentSessionId
+        let targetQuality = soundQuality.rawValue
         invalidatePreload()
         let currentPos = currentTime
-        let wasPlaying = isPlaying
         isLoading = true
-        do {
-            var (urlStr, audioSpec) = try await NetworkManager.shared.songURLWithSpec(
-                id: song.id,
-                level: soundQuality.rawValue
-            )
-            if urlStr == nil || urlStr?.isEmpty == true {
-                (urlStr, audioSpec) = try await NetworkManager.shared.songURLWithSpec(
-                    id: song.id,
-                    level: "standard"
-                )
-            }
-            if urlStr == nil || urlStr?.isEmpty == true {
-                urlStr = try await NetworkManager.shared.songURLMatch(id: song.id)
-                if urlStr != nil {
-                    audioSpec = AudioQualitySpec(
-                        level: "exhigh",
-                        format: "MP3",
-                        bitrate: 320000,
-                        sampleRate: 44100,
-                        bitDepth: 16,
-                        size: 0
-                    )
-                }
-            }
 
-            guard let finalUrl = urlStr, let url = URL(string: finalUrl) else {
-                if currentSong?.id == song.id { isLoading = false }
-                return
-            }
-
-            guard currentSong?.id == song.id else { return }
-
-            self.currentAudioSpec = audioSpec
-
-            let item = Self.makePlayerItem(url: url)
-            guard currentSong?.id == song.id else { return }
+        if let cached = await StreamingCacheManager.shared.cachedAudio(for: song.id, quality: targetQuality) {
+            guard !Task.isCancelled, currentSessionId == sessionId, currentSong?.id == song.id else { return }
+            self.currentAudioSpec = cached.spec
+            let item = Self.makePlayerItem(url: cached.url)
             await AudioSpectrumManager.shared.attachTap(to: item)
+            guard !Task.isCancelled, currentSessionId == sessionId else { return }
             setupItemStatusObserver(for: item, songId: song.id)
             player.replaceCurrentItem(with: item)
+            let isReady = await waitUntilReadyToPlay(item)
+            guard isReady, !Task.isCancelled, currentSessionId == sessionId else {
+                if currentSessionId == sessionId { isLoading = false }
+                return
+            }
             if currentPos > 0 {
                 let targetTime = CMTime(seconds: currentPos, preferredTimescale: 44100)
                 let tolerance = CMTime(value: 20, timescale: 1000)
                 await player.seek(to: targetTime, toleranceBefore: tolerance, toleranceAfter: tolerance)
             }
-            if wasPlaying {
+            if isPlaying {
                 player.volume = Float(volume)
                 player.play()
-                isPlaying = true
             }
             isLoading = false
             updateNowPlaying()
-        } catch {
-            print("❌ 切换音质重新加载失败: \(error)")
+            return
+        }
+
+        do {
+            var (urlStr, audioSpec) = try await NetworkManager.shared.songURLWithSpec(
+                id: song.id,
+                level: targetQuality
+            )
+            if (urlStr == nil || urlStr?.isEmpty == true), targetQuality != "standard" {
+                (urlStr, audioSpec) = try await NetworkManager.shared.songURLWithSpec(
+                    id: song.id,
+                    level: "standard"
+                )
+            }
+
+            guard let finalUrl = urlStr, let url = URL(string: finalUrl) else {
+                if currentSessionId == sessionId { isLoading = false }
+                return
+            }
+
+            guard !Task.isCancelled, currentSessionId == sessionId, currentSong?.id == song.id else { return }
+
+            self.currentAudioSpec = audioSpec
+
+            let item = Self.makePlayerItem(url: url)
+            await AudioSpectrumManager.shared.attachTap(to: item)
+            guard !Task.isCancelled, currentSessionId == sessionId else { return }
+            setupItemStatusObserver(for: item, songId: song.id)
+            player.replaceCurrentItem(with: item)
+            let isReady = await waitUntilReadyToPlay(item)
+            guard isReady, !Task.isCancelled, currentSessionId == sessionId else {
+                if currentSessionId == sessionId { isLoading = false }
+                return
+            }
+            if currentPos > 0 {
+                let targetTime = CMTime(seconds: currentPos, preferredTimescale: 44100)
+                let tolerance = CMTime(value: 20, timescale: 1000)
+                await player.seek(to: targetTime, toleranceBefore: tolerance, toleranceAfter: tolerance)
+            }
+            if isPlaying {
+                player.volume = Float(volume)
+                player.play()
+            }
             isLoading = false
+            updateNowPlaying()
+
+            let cachedSpec = audioSpec
+            Task {
+                await StreamingCacheManager.shared.cacheSongIfNeeded(
+                    songId: song.id,
+                    quality: targetQuality,
+                    remoteURL: url,
+                    audioSpec: cachedSpec
+                )
+            }
+        } catch {
+            AppLogger.playback.error("切换音质重新加载失败: \(error.localizedDescription, privacy: .public)")
+            if currentSessionId == sessionId {
+                isLoading = false
+            }
         }
     }
 }

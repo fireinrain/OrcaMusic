@@ -1,4 +1,5 @@
 import SwiftUI
+import os
 
 // MARK: - Playlist Card
 
@@ -125,7 +126,7 @@ struct PlaylistCard: View {
                     player.playAll(songs)
                 }
             } catch {
-                print("加载歌单失败: \(error)")
+                AppLogger.ui.error("加载歌单失败: \(error.localizedDescription, privacy: .public)")
             }
             isLoadingSongs = false
         }

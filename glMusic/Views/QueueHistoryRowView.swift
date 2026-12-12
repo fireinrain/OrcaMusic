@@ -9,12 +9,11 @@ import SwiftUI
 
 struct QueueHistoryRowView: View {
     let item: PlayHistoryItem
-    let isHovered: Bool
-    let onHover: (Bool) -> Void
     var onRemove: () -> Void
 
     @Environment(PlayerManager.self) private var player
     @Environment(ThemeManager.self) private var themeManager
+    @State private var isHovered = false
 
     private var song: APISong { item.song }
 
@@ -86,7 +85,11 @@ struct QueueHistoryRowView: View {
             in: RoundedRectangle(cornerRadius: 6)
         )
         .contentShape(Rectangle())
-        .onHover { onHover($0) }
+        .onHover { hovering in
+            if isHovered != hovering {
+                isHovered = hovering
+            }
+        }
         .onTapGesture {
             player.play(song)
         }

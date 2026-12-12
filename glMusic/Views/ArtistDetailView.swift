@@ -6,13 +6,12 @@
 //
 
 import SwiftUI
+import os
 
 struct ArtistDetailView: View {
     let artistId: Int
     @Binding var selection: String?
-    var onBack: (() -> Void)? = {
-        print("press back")
-    }
+    var onBack: (() -> Void)?
     @Environment(PlayerManager.self) private var player
     @Environment(ThemeManager.self) private var themeManager
 
@@ -44,10 +43,10 @@ struct ArtistDetailView: View {
 
 
                             LazyVStack(spacing: 0) {
-                                ForEach(Array(hotSongs.prefix(30).enumerated()), id: \.element.id) { idx, song in
+                                ForEach(hotSongs.prefix(30).indexed()) { item in
                                     UnifiedSongRow(
-                                        song: song,
-                                        index: idx + 1,
+                                        song: item.element,
+                                        index: item.index + 1,
                                         allSongs: hotSongs,
                                         showArtist: false,
                                         albumWidth: 180
@@ -226,7 +225,7 @@ struct ArtistDetailView: View {
             hotSongs = detail.hotSongs ?? []
             albums = alb
         } catch {
-            print("加载艺人详情失败: \(error)")
+            AppLogger.ui.error("加载艺人详情失败: \(error.localizedDescription, privacy: .public)")
         }
         isLoading = false
     }

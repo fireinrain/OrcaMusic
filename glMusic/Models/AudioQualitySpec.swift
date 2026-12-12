@@ -9,7 +9,7 @@ import Foundation
 import NeteaseCloudMusicAPI
 
 /// 发烧级音频质量规格（采样率、位深、码率、文件体积）
-public struct AudioQualitySpec: Equatable, Sendable, Codable {
+public nonisolated struct AudioQualitySpec: Equatable, Sendable, Codable {
     public var level: String        // "standard", "exhigh", "lossless", "hires", "jymaster"
     public var format: String       // "FLAC", "MP3", "AAC"
     public var bitrate: Int         // e.g. 128000, 320000, 960000, 1411200

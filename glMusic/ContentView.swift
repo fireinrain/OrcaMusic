@@ -46,7 +46,7 @@ struct ContentView: View {
             }
 
             .toolbar(removing: .sidebarToggle)
-            .windowContainerBackground()
+            .containerBackground(.thinMaterial, for: .window)
             .toolbarBackground(.hidden, for: .windowToolbar)
             .opacity(player.isShowingLyrics ? 0 : 1)
             .allowsHitTesting(!player.isShowingLyrics)
@@ -63,7 +63,9 @@ struct ContentView: View {
             keyboardShortcuts
         }
         .frame(minWidth: 1080,minHeight: 620)
-        .background(WindowToolbarAccessor())
+        .background(WindowToolbarAccessor(onVisibilityChanged: { visible in
+            player.isMainWindowVisible = visible
+        }))
         .animation(.easeInOut(duration: 0.35), value: player.isShowingLyrics)
         .animation(.easeInOut(duration: 0.25), value: selection == "personalFm")
         .onChange(of: selection) { oldValue, newValue in
@@ -92,6 +94,7 @@ struct ContentView: View {
             Text(String(format: "glMusic v%@ 已经是最新版本。".localized, updateManager.currentVersion))
         }
         .task {
+            guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
             // 延迟 1.5 秒启动更新检查，避免影响应用启动时的首屏渲染
             try? await Task.sleep(for: .seconds(1.5))
             await updateManager.checkForUpdates(isUserInitiated: false)
@@ -219,18 +222,6 @@ struct ContentView: View {
         }
         .frame(width: 0, height: 0)
         .opacity(0)
-    }
-}
-
-// MARK: - Compatibility Helper for macOS 14 / 15
-extension View {
-    @ViewBuilder
-    fileprivate func windowContainerBackground() -> some View {
-        if #available(macOS 15.0, *) {
-            self.containerBackground(.thinMaterial, for: .window)
-        } else {
-            self.background(.thinMaterial)
-        }
     }
 }
 

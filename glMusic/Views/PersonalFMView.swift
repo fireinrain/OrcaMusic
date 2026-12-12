@@ -210,9 +210,13 @@ struct PersonalFMView: View {
             }
         }
         .onAppear {
+            player.isPersonalFMViewVisible = true
             if !player.isPersonalFM {
                 player.startPersonalFM()
             }
+        }
+        .onDisappear {
+            player.isPersonalFMViewVisible = false
         }
     }
 

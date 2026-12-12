@@ -6,7 +6,8 @@
 //
 
 import Foundation
-import NeteaseCloudMusicAPI
+import os
+@preconcurrency import NeteaseCloudMusicAPI
 
 // MARK: - NetworkManager Core API Endpoints Extension
 
@@ -21,15 +22,16 @@ extension NetworkManager {
     }
 
     func hotSearch(forceRefresh: Bool = false) async throws -> [HotSearchItem] {
-        let cacheKey = "hot_search"
-        if !forceRefresh, let cached: [HotSearchItem] = await APICache.shared.get(cacheKey) {
-            return cached
+        try await APICache.shared.getOrFetch(
+            "hot_search",
+            ttl: 300,
+            forceRefresh: forceRefresh,
+            shouldCache: { !$0.isEmpty }
+        ) {
+            let resp = try await self.client.searchHotDetail()
+            let response: HotSearchResponse = try self.decodeResponse(resp)
+            return response.data ?? []
         }
-        let resp = try await client.searchHotDetail()
-        let response: HotSearchResponse = try decodeResponse(resp)
-        let res = response.data ?? []
-        await APICache.shared.set(cacheKey, value: res, ttl: 300)
-        return res
     }
 
     // MARK: - Song URL（直连解析 + 智能解灰 + 音频规格提取，破解 VIP 30s/45s 试听限制）
@@ -102,13 +104,9 @@ extension NetworkManager {
 
         // 智能解灰：如果检测到试听或空链接，使用 GD音乐台等音源匹配全曲完整音频
         if isSnippet && autoUnblockEnabled {
-            #if DEBUG
-            print("🔓 [glMusic] 检测到 VIP 限制或试听片段 (id: \(id), remainTime: \(remainTime)s)，启动智能换源...")
-            #endif
+            AppLogger.network.debug("检测到 VIP 试听或空链接 (songId=\(id), remainTime=\(remainTime)s)，启动智能换源")
             if let unblocked = await unblockManager.match(id: id, quality: "320"), !unblocked.url.isEmpty {
-                #if DEBUG
-                print("🎉 [glMusic] 智能换源成功！已匹配全曲 320k 完整音源: \(unblocked.platform)")
-                #endif
+                AppLogger.network.debug("智能换源成功: songId=\(id) platform=\(unblocked.platform, privacy: .public)")
                 rawUrlString = unblocked.url
                 spec = AudioQualitySpec(
                     level: "exhigh",
@@ -174,35 +172,30 @@ extension NetworkManager {
     // MARK: - Lyrics
 
     func lyrics(id: Int) async throws -> LyricResponse {
-        let cacheKey = "lyrics_new_\(id)"
-        if let cached: LyricResponse = await APICache.shared.get(cacheKey) {
-            return cached
-        }
-        do {
-            let resp = try await client.lyricNew(id: id)
-            let res: LyricResponse = try decodeResponse(resp)
-            await APICache.shared.set(cacheKey, value: res, ttl: 1800) // 歌词缓存30分钟
-            return res
-        } catch {
-            let fallbackResp = try await client.lyric(id: id)
-            let fallback: LyricResponse = try decodeResponse(fallbackResp)
-            await APICache.shared.set(cacheKey, value: fallback, ttl: 1800)
-            return fallback
+        try await APICache.shared.getOrFetch("lyrics_new_\(id)", ttl: 1800) {
+            do {
+                let resp = try await self.client.lyricNew(id: id)
+                return try self.decodeResponse(resp)
+            } catch {
+                let fallbackResp = try await self.client.lyric(id: id)
+                return try self.decodeResponse(fallbackResp)
+            }
         }
     }
 
     // MARK: - Recommendations (带内存缓存)
 
     func personalizedPlaylists(limit: Int = 10, forceRefresh: Bool = false) async throws -> [APIPlaylist] {
-        let cacheKey = "personalized_playlists_\(limit)"
-        if !forceRefresh, let cached: [APIPlaylist] = await APICache.shared.get(cacheKey) {
-            return cached
+        try await APICache.shared.getOrFetch(
+            "personalized_playlists_\(limit)",
+            ttl: 300,
+            forceRefresh: forceRefresh,
+            shouldCache: { !$0.isEmpty }
+        ) {
+            let resp = try await self.client.personalized(limit: limit)
+            let response: PersonalizedResponse = try self.decodeResponse(resp)
+            return response.result ?? []
         }
-        let resp = try await client.personalized(limit: limit)
-        let response: PersonalizedResponse = try decodeResponse(resp)
-        let res = response.result ?? []
-        await APICache.shared.set(cacheKey, value: res, ttl: 300) // 缓存5分钟
-        return res
     }
 
     // MARK: - Official Playlists (歌单广场 - 官方歌单)
@@ -214,83 +207,86 @@ extension NetworkManager {
         forceRefresh: Bool = false
     ) async throws -> [APIPlaylist] {
         if cat == "精选" || cat == "全部" {
-            let cacheKey = "official_playlists_\(cat)_\(limit)_\(offset)"
-            if !forceRefresh, let cached: [APIPlaylist] = await APICache.shared.get(cacheKey) {
-                return cached
+            return try await APICache.shared.getOrFetch(
+                "official_playlists_\(cat)_\(limit)_\(offset)",
+                ttl: 300,
+                forceRefresh: forceRefresh,
+                shouldCache: { !$0.isEmpty }
+            ) {
+                // 网易云官方歌单账号 (UID: 1463586082 为云音乐官方歌单)
+                let resp = try await self.client.userPlaylist(uid: 1463586082, limit: limit, offset: offset)
+                let response: UserPlaylistResponse = try self.decodeResponse(resp)
+                return (response.playlist ?? []).filter { $0.id != 0 }
             }
-            // 网易云官方歌单账号 (UID: 1463586082 为云音乐官方歌单)
-            let resp = try await client.userPlaylist(uid: 1463586082, limit: limit, offset: offset)
-            let response: UserPlaylistResponse = try decodeResponse(resp)
-            var res = response.playlist ?? []
-            res = res.filter { $0.id != 0 }
-            await APICache.shared.set(cacheKey, value: res, ttl: 300)
-            return res
         } else {
-            let cacheKey = "official_cat_playlists_\(cat)_\(limit)_\(offset)"
-            if !forceRefresh, let cached: [APIPlaylist] = await APICache.shared.get(cacheKey) {
-                return cached
+            return try await APICache.shared.getOrFetch(
+                "official_cat_playlists_\(cat)_\(limit)_\(offset)",
+                ttl: 300,
+                forceRefresh: forceRefresh,
+                shouldCache: { !$0.isEmpty }
+            ) {
+                // 分类歌单从 /top/playlist 获取并严格过滤只保留官方歌单
+                let resp = try await self.client.topPlaylist(cat: cat, limit: max(limit, 50), offset: offset)
+                let response: TopPlaylistResponse = try self.decodeResponse(resp)
+                return (response.playlists ?? []).filter { $0.isOfficial }
             }
-            // 分类歌单从 /top/playlist 获取并严格过滤只保留官方歌单
-            let resp = try await client.topPlaylist(cat: cat, limit: max(limit, 50), offset: offset)
-            let response: TopPlaylistResponse = try decodeResponse(resp)
-            let list = response.playlists ?? []
-            let res = list.filter { $0.isOfficial }
-            await APICache.shared.set(cacheKey, value: res, ttl: 300)
-            return res
         }
     }
 
     func playlistHotTags(forceRefresh: Bool = false) async throws -> [APIPlaylistTag] {
-        let cacheKey = "playlist_hot_tags"
-        if !forceRefresh, let cached: [APIPlaylistTag] = await APICache.shared.get(cacheKey) {
-            return cached
+        try await APICache.shared.getOrFetch(
+            "playlist_hot_tags",
+            ttl: 600,
+            forceRefresh: forceRefresh,
+            shouldCache: { !$0.isEmpty }
+        ) {
+            let resp = try await self.client.playlistHot()
+            let response: PlaylistHotTagsResponse = try self.decodeResponse(resp)
+            return response.tags ?? []
         }
-        let resp = try await client.playlistHot()
-        let response: PlaylistHotTagsResponse = try decodeResponse(resp)
-        let res = response.tags ?? []
-        await APICache.shared.set(cacheKey, value: res, ttl: 600)
-        return res
     }
 
     func personalizedNewSongs(forceRefresh: Bool = false) async throws -> [NewSongWrapper] {
-        let cacheKey = "personalized_newsongs"
-        if !forceRefresh, let cached: [NewSongWrapper] = await APICache.shared.get(cacheKey) {
-            return cached
+        try await APICache.shared.getOrFetch(
+            "personalized_newsongs",
+            ttl: 300,
+            forceRefresh: forceRefresh,
+            shouldCache: { !$0.isEmpty }
+        ) {
+            let resp = try await self.client.personalizedNewsong(limit: 10)
+            let response: PersonalizedNewSongResponse = try self.decodeResponse(resp)
+            return response.result ?? []
         }
-        let resp = try await client.personalizedNewsong(limit: 10)
-        let response: PersonalizedNewSongResponse = try decodeResponse(resp)
-        let res = response.result ?? []
-        await APICache.shared.set(cacheKey, value: res, ttl: 300) // 缓存5分钟
-        return res
     }
 
     // MARK: - Banner (带内存缓存)
 
     func banner(forceRefresh: Bool = false) async throws -> [APIBanner] {
-        let cacheKey = "banners"
-        if !forceRefresh, let cached: [APIBanner] = await APICache.shared.get(cacheKey) {
-            return cached
+        try await APICache.shared.getOrFetch(
+            "banners",
+            ttl: 300,
+            forceRefresh: forceRefresh,
+            shouldCache: { !$0.isEmpty }
+        ) {
+            let resp = try await self.client.banner(type: .pc)
+            let response: BannerResponse = try self.decodeResponse(resp)
+            return response.banners ?? []
         }
-        let resp = try await client.banner(type: .pc)
-        let response: BannerResponse = try decodeResponse(resp)
-        let res = response.banners ?? []
-        await APICache.shared.set(cacheKey, value: res, ttl: 300) // 缓存5分钟
-        return res
     }
 
     // MARK: - Playlist (带内存缓存)
 
     func playlistDetail(id: Int, forceRefresh: Bool = false) async throws -> APIPlaylist? {
-        let cacheKey = "playlist_detail_\(id)"
-        if !forceRefresh, let cached: APIPlaylist = await APICache.shared.get(cacheKey) {
-            return cached
+        try await APICache.shared.getOrFetch(
+            "playlist_detail_\(id)",
+            ttl: 300,
+            forceRefresh: forceRefresh,
+            shouldCache: { $0 != nil }
+        ) {
+            let resp = try await self.client.playlistDetail(id: id)
+            let response: PlaylistDetailFullResponse = try self.decodeResponse(resp)
+            return response.playlist
         }
-        let resp = try await client.playlistDetail(id: id)
-        let response: PlaylistDetailFullResponse = try decodeResponse(resp)
-        if let playlist = response.playlist {
-            await APICache.shared.set(cacheKey, value: playlist, ttl: 300)
-        }
-        return response.playlist
     }
 
     func playlistTracks(
@@ -299,14 +295,15 @@ extension NetworkManager {
         offset: Int = 0,
         forceRefresh: Bool = false
     ) async throws -> [APISong] {
-        let cacheKey = "playlist_tracks_\(id)_\(limit)_\(offset)"
-        if !forceRefresh, let cached: [APISong] = await APICache.shared.get(cacheKey) {
-            return cached
+        try await APICache.shared.getOrFetch(
+            "playlist_tracks_\(id)_\(limit)_\(offset)",
+            ttl: 300,
+            forceRefresh: forceRefresh,
+            shouldCache: { !$0.isEmpty }
+        ) {
+            let resp = try await self.client.playlistTrackAll(id: id, limit: limit, offset: offset)
+            let response: PlaylistTracksResponse = try self.decodeResponse(resp)
+            return response.songs ?? []
         }
-        let resp = try await client.playlistTrackAll(id: id, limit: limit, offset: offset)
-        let response: PlaylistTracksResponse = try decodeResponse(resp)
-        let res = response.songs ?? []
-        await APICache.shared.set(cacheKey, value: res, ttl: 300)
-        return res
     }
 }

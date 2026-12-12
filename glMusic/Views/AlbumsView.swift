@@ -6,6 +6,7 @@
 //
 
 import SwiftUI
+import os
 
 struct AlbumsView: View {
     @Binding var selection: String?
@@ -68,7 +69,7 @@ struct AlbumsView: View {
         do {
             albums = try await NetworkManager.shared.newAlbums(limit: 30)
         } catch {
-            print("AlbumsView error: \(error)")
+            AppLogger.ui.error("AlbumsView 加载失败: \(error.localizedDescription, privacy: .public)")
         }
         isLoading = false
     }
@@ -81,7 +82,7 @@ struct AlbumsView: View {
                     player.playAll(songs)
                 }
             } catch {
-                print("加载专辑失败: \(error)")
+                AppLogger.ui.error("加载专辑失败: \(error.localizedDescription, privacy: .public)")
             }
         }
     }

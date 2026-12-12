@@ -1,5 +1,7 @@
 import SwiftUI
 import AppKit
+import ImageIO
+import os
 
 struct QRLoginContent: View {
     var onSuccess: ((UserProfile) -> Void)?
@@ -101,20 +103,30 @@ struct QRLoginContent: View {
             qrKey = key
 
             let base64Str = try await NetworkManager.shared.createQR(key: key)
-            let cleaned = base64Str
-                .replacingOccurrences(of: "data:image/png;base64,", with: "")
-                .replacingOccurrences(of: "data:image/jpeg;base64,", with: "")
+            let cgImage = await Task.detached(priority: .userInitiated) { () -> CGImage? in
+                let cleaned = base64Str
+                    .replacingOccurrences(of: "data:image/png;base64,", with: "")
+                    .replacingOccurrences(of: "data:image/jpeg;base64,", with: "")
+                guard let data = Data(base64Encoded: cleaned),
+                      let source = CGImageSourceCreateWithData(data as CFData, nil) else {
+                    return nil
+                }
+                let options: [CFString: Any] = [kCGImageSourceShouldCacheImmediately: true]
+                return CGImageSourceCreateImageAtIndex(source, 0, options as CFDictionary)
+            }.value
 
-            if let data = Data(base64Encoded: cleaned),
-               let image = NSImage(data: data) {
-                qrImage = image
+            if let cgImage {
+                qrImage = NSImage(
+                    cgImage: cgImage,
+                    size: NSSize(width: cgImage.width, height: cgImage.height)
+                )
             }
 
             status = .scanPrompt
             pollingTask = Task { await pollStatus() }
         } catch {
             status = .failure("生成二维码失败，请检查 API 服务是否运行")
-            print("QR 生成失败: \(error)")
+            AppLogger.network.error("QR 生成失败: \(error.localizedDescription, privacy: .public)")
         }
     }
 

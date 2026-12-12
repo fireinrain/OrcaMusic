@@ -6,12 +6,14 @@ final class UpdateDownloadDelegate: NSObject, URLSessionDownloadDelegate, @unche
     var onProgress: ((Double, Int64, Int64) -> Void)?
     var onComplete: ((URL?, Error?) -> Void)?
     let fileExtension: String
+    let expectedSize: Int64
 
     private var hasCompleted = false
     private let lock = NSLock()
 
-    init(fileExtension: String = "zip") {
+    init(fileExtension: String = "zip", expectedSize: Int64 = 0) {
         self.fileExtension = fileExtension
+        self.expectedSize = expectedSize
         super.init()
     }
 
@@ -42,8 +44,8 @@ final class UpdateDownloadDelegate: NSObject, URLSessionDownloadDelegate, @unche
            !(200...299).contains(httpResponse.statusCode) {
             let statusCode = httpResponse.statusCode
             let desc = statusCode == 504
-                ? "下载服务器连接超时 (504)，请重试".localized
-                : String(format: "服务器响应错误 (HTTP %d)".localized, statusCode)
+                ? NSLocalizedString("下载服务器连接超时 (504)，请重试", comment: "")
+                : String(format: NSLocalizedString("服务器响应错误 (HTTP %d)", comment: ""), statusCode)
             let error = NSError(domain: "UpdateManager", code: statusCode, userInfo: [NSLocalizedDescriptionKey: desc])
             notifyComplete(url: nil, error: error)
             return
@@ -51,9 +53,11 @@ final class UpdateDownloadDelegate: NSObject, URLSessionDownloadDelegate, @unche
 
         // 2. 校验文件大小及是否为 HTML 错误页面
         let fileSize = (try? FileManager.default.attributesOfItem(atPath: location.path)[.size] as? Int64) ?? 0
-        if fileSize < 50_000 {
+        if fileSize < 50_000 || (expectedSize > 0 && fileSize != expectedSize) {
             let isHtml = (try? String(contentsOf: location, encoding: .utf8))?.contains("<html") ?? false
-            let desc = isHtml ? "下载服务器网关超时或网络异常，请重试".localized : "下载文件损坏或不完整".localized
+            let desc = isHtml
+                ? NSLocalizedString("下载服务器网关超时或网络异常，请重试", comment: "")
+                : NSLocalizedString("下载文件损坏或大小校验不匹配", comment: "")
             let error = NSError(domain: "UpdateManager", code: -1001, userInfo: [NSLocalizedDescriptionKey: desc])
             notifyComplete(url: nil, error: error)
             return
