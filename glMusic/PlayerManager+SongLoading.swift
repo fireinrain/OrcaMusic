@@ -12,12 +12,56 @@ import NeteaseCloudMusicAPI
 
 extension PlayerManager {
 
+    struct ResolvedAudioSource {
+        let url: URL
+        let spec: AudioQualitySpec?
+        let shouldCacheRemote: Bool
+    }
+
+    /// 统一音频源解析：本地已下载 -> 流媒体磁盘缓存 -> 网络直链（含 standard 回退与试听隔离）
+    func resolveAudioSource(
+        songId: Int,
+        title: String? = nil,
+        artist: String? = nil,
+        quality: String,
+        allowLocalDownload: Bool = true
+    ) async throws -> ResolvedAudioSource? {
+        if allowLocalDownload, let localURL = DownloadManager.shared.localAudioURL(for: songId) {
+            return ResolvedAudioSource(url: localURL, spec: nil, shouldCacheRemote: false)
+        }
+        if let cached = await StreamingCacheManager.shared.cachedAudio(for: songId, quality: quality) {
+            return ResolvedAudioSource(url: cached.url, spec: cached.spec, shouldCacheRemote: false)
+        }
+        guard songId > 0 else { return nil }
+
+        var (urlStr, audioSpec) = try await NetworkManager.shared.songURLWithSpec(
+            id: songId,
+            level: quality,
+            title: title,
+            artist: artist
+        )
+        if (urlStr == nil || urlStr?.isEmpty == true), quality != "standard" {
+            (urlStr, audioSpec) = try await NetworkManager.shared.songURLWithSpec(
+                id: songId,
+                level: "standard",
+                title: title,
+                artist: artist
+            )
+        }
+        guard let finalUrl = urlStr, !finalUrl.isEmpty, let url = URL(string: finalUrl) else {
+            return nil
+        }
+        // 30s 试听片段禁止写入磁盘缓存，防止登录后或换源后继续命中旧试听文件
+        return ResolvedAudioSource(url: url, spec: audioSpec, shouldCacheRemote: !audioSpec.isTrial)
+    }
+
     // MARK: - Play Song
 
     func play(_ song: APISong) {
         cancelCrossfade()
         qualityReloadTask?.cancel()
         volumeFadeTask?.cancel()
+        failureSkipTask?.cancel()
         pendingSeekId = nil
         let sessionId = UUID()
         self.currentSessionId = sessionId
@@ -25,40 +69,26 @@ extension PlayerManager {
         currentSong = song
         currentAudioSpec = nil
         duration = Double(song.durationMs) / 1000.0
-        currentTime = 0
-        currentSecond = 0
-        sliderProgress = 0
-        currentLyricIndex = 0
+        resetPlaybackPosition()
         isLoading = true
         nextShuffledIndex = nil
 
-        // 在 loadAndPlay 清空预加载槽位前先提取预加载歌词，确保命中预加载时无需重拉网络
         let initialPreloadedLyrics: [LyricLine]? = (preloadedSongId == song.id) ? preloadedLyrics : nil
-        if preloadedSongId == song.id {
-            preloadedLyrics = nil
-        }
+        if preloadedSongId == song.id { preloadedLyrics = nil }
 
-        // Update playlist
         if let idx = playlist.firstIndex(where: { $0.id == song.id }) {
             currentIndex = idx
         } else {
-            // 点播外部新歌曲时退出私人 FM 模式与单歌单绑定
             isPersonalFM = false
             currentPlaylistId = nil
             playlist.append(song)
             currentIndex = playlist.count - 1
         }
 
-        // 自动记录到播放历史
         HistoryManager.shared.record(song: song)
-
-        // Save last played
         userDefaults.set(song.id, forKey: "last_played_song_id")
 
-        // 切歌时，取消旧歌曲的流媒体后台缓存任务，释放全部带宽与 I/O 给当前起播歌曲
-        Task {
-            await StreamingCacheManager.shared.cancelAllCaching(except: song.id)
-        }
+        Task { await StreamingCacheManager.shared.cancelAllCaching(except: song.id) }
 
         updateNowPlaying()
         fetchArtwork(for: song, sessionId: sessionId)
@@ -76,10 +106,7 @@ extension PlayerManager {
     }
 
     static func makePlayerItem(url: URL) -> AVPlayerItem {
-        let asset = AVURLAsset(
-            url: url,
-            options: [AVURLAssetPreferPreciseDurationAndTimingKey: true]
-        )
+        let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
         let item = AVPlayerItem(asset: asset)
         item.preferredForwardBufferDuration = 2.0
         item.canUseNetworkResourcesForLiveStreamingWhilePaused = true
@@ -93,9 +120,7 @@ extension PlayerManager {
         playlist = songs
         let targetIndex = songs.indices.contains(index) ? index : 0
         currentIndex = targetIndex
-        if songs.indices.contains(targetIndex) {
-            play(songs[targetIndex])
-        }
+        play(songs[targetIndex])
     }
 
     func seek(to time: TimeInterval) {
@@ -105,16 +130,12 @@ extension PlayerManager {
         currentSecond = Int(clampedTime)
         sliderProgress = duration > 0 ? clampedTime / duration : 0
         synchronizeLyricPosition(at: clampedTime)
+
         let seekId = UUID()
         pendingSeekId = seekId
-        let requestedTime = clampedTime
-        let targetTime = CMTime(seconds: requestedTime, preferredTimescale: 44100)
+        let targetTime = CMTime(seconds: clampedTime, preferredTimescale: 44100)
         let tolerance = CMTime(value: 20, timescale: 1000)
-        player.seek(
-            to: targetTime,
-            toleranceBefore: tolerance,
-            toleranceAfter: tolerance
-        ) { [weak self] finished in
+        player.seek(to: targetTime, toleranceBefore: tolerance, toleranceAfter: tolerance) { [weak self] finished in
             Task { @MainActor [weak self] in
                 guard let self, self.pendingSeekId == seekId else { return }
                 self.pendingSeekId = nil
@@ -137,17 +158,13 @@ extension PlayerManager {
             currentLyricIndex = 0
             return
         }
-        currentLyricIndex = LyricsService.shared.findLyricIndex(
-            at: time,
-            in: lyrics,
-            currentIndex: currentLyricIndex
-        )
+        currentLyricIndex = LyricsService.shared.findLyricIndex(at: time, in: lyrics, currentIndex: currentLyricIndex)
     }
 
     func setupItemStatusObserver(for item: AVPlayerItem, songId: Int) {
         itemStatusObserver = item.observe(\.status, options: [.new]) { [weak self] observedItem, _ in
             Task { @MainActor [weak self] in
-                guard let self = self else { return }
+                guard let self else { return }
                 if observedItem.status == .readyToPlay {
                     let actualDuration = observedItem.duration.seconds
                     if actualDuration.isFinite && actualDuration > 0 {
@@ -172,82 +189,69 @@ extension PlayerManager {
             failureConsecutiveCount = 0
             return
         }
-        Task { @MainActor in
+        failureSkipTask?.cancel()
+        failureSkipTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(1500))
-            if self.currentSong?.id == songId && !self.isPlaying {
-                AppLogger.playback.warning("歌曲播放异常，自动跳至下一首 (songId: \(songId))")
-                self.next()
-            }
+            guard let self, !Task.isCancelled, self.currentSong?.id == songId, !self.isPlaying else { return }
+            AppLogger.playback.warning("歌曲播放异常，自动跳至下一首 (songId: \(songId))")
+            self.next()
         }
     }
 
-    /// 异步等待音频项达到可播放就绪状态（基于 KVO 异步挂起响应，0ms 盲等，0 CPU 唤醒）
+    /// 异步等待音频项达到可播放就绪状态（基于 OSAllocatedUnfairLock + KVO，安全无 UB）
     func waitUntilReadyToPlay(_ item: AVPlayerItem) async -> Bool {
         if item.status == .readyToPlay { return true }
         if item.status == .failed { return false }
 
-        nonisolated final class WaiterBox: @unchecked Sendable {
+        struct WaiterState: @unchecked Sendable {
             var observation: NSKeyValueObservation?
             var continuation: CheckedContinuation<Bool, Never>?
             var isDone = false
-            var resultValue = false
-            var lock = os_unfair_lock()
-
-            nonisolated func setContinuation(_ cont: CheckedContinuation<Bool, Never>) {
-                os_unfair_lock_lock(&lock)
-                if isDone {
-                    let result = resultValue
-                    os_unfair_lock_unlock(&lock)
-                    cont.resume(returning: result)
-                    return
-                }
-                continuation = cont
-                os_unfair_lock_unlock(&lock)
-            }
-
-            nonisolated func finish(with result: Bool) {
-                os_unfair_lock_lock(&lock)
-                guard !isDone else {
-                    os_unfair_lock_unlock(&lock)
-                    return
-                }
-                isDone = true
-                resultValue = result
-                observation?.invalidate()
-                observation = nil
-                let cont = continuation
-                continuation = nil
-                os_unfair_lock_unlock(&lock)
-                cont?.resume(returning: result)
-            }
+            var result = false
         }
+        let state = OSAllocatedUnfairLock(initialState: WaiterState())
 
-        let box = WaiterBox()
+        let finish: @Sendable (Bool) -> Void = { value in
+            let cont: CheckedContinuation<Bool, Never>? = state.withLock { st in
+                guard !st.isDone else { return nil }
+                st.isDone = true
+                st.result = value
+                st.observation?.invalidate()
+                st.observation = nil
+                let c = st.continuation
+                st.continuation = nil
+                return c
+            }
+            cont?.resume(returning: value)
+        }
 
         return await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
-                box.setContinuation(continuation)
-                box.observation = item.observe(\.status, options: [.new]) { observedItem, _ in
-                    if observedItem.status == .readyToPlay {
-                        box.finish(with: true)
-                    } else if observedItem.status == .failed {
-                        box.finish(with: false)
-                    }
+                let earlyResult: Bool? = state.withLock { st in
+                    if st.isDone { return st.result }
+                    st.continuation = continuation
+                    return nil
                 }
-
-                // 注册监听后的二次状态快速检查，杜绝竞态条件
-                if item.status == .readyToPlay {
-                    box.finish(with: true)
-                } else if item.status == .failed {
-                    box.finish(with: false)
+                if let earlyResult {
+                    continuation.resume(returning: earlyResult)
+                    return
                 }
+                let obs = item.observe(\.status, options: [.new]) { observedItem, _ in
+                    if observedItem.status == .readyToPlay { finish(true) }
+                    else if observedItem.status == .failed { finish(false) }
+                }
+                state.withLock { st in
+                    if st.isDone { obs.invalidate() } else { st.observation = obs }
+                }
+                if item.status == .readyToPlay { finish(true) }
+                else if item.status == .failed { finish(false) }
             }
         } onCancel: {
-            box.finish(with: false)
+            finish(false)
         }
     }
 
-    /// 平滑切换音频项目：切轨前微淡出，挂载频谱探针与监听后换轨起播
+    /// 平滑切换音频项目：微淡出后立即换轨起播，频谱探针异步挂载不阻塞首帧出声
     func smoothlyTransitionToItem(
         _ item: AVPlayerItem,
         forSongId songId: Int,
@@ -256,13 +260,10 @@ extension PlayerManager {
         let activeSession = sessionId ?? currentSessionId
         guard currentSessionId == activeSession, currentSong?.id == songId, !Task.isCancelled else { return }
 
-        // 1. 若当前正在发声，在 20ms 内快速平滑降至 0 音量并暂停旧音频
         if (player.timeControlStatus == .playing || player.rate > 0) && player.volume > 0.02 {
             let startVol = player.volume
-            let fadeOutSteps = 5
-            for step in 1...fadeOutSteps {
-                let factor = Float(fadeOutSteps - step) / Float(fadeOutSteps)
-                player.volume = startVol * factor
+            for step in 1...5 {
+                player.volume = startVol * Float(5 - step) / 5.0
                 try? await Task.sleep(for: .milliseconds(4))
                 guard !Task.isCancelled, currentSessionId == activeSession else {
                     player.volume = Float(volume)
@@ -271,19 +272,20 @@ extension PlayerManager {
             }
         }
 
-        // 确保无论先前处于何种播放状态，切轨前必须保证处于 0 音量静音与暂停状态
         player.volume = 0
         player.pause()
-
         guard currentSessionId == activeSession, currentSong?.id == songId, !Task.isCancelled else { return }
 
-        // 2. 挂载新项目状态监听与音频频谱探针，并载入播放器
         setupItemStatusObserver(for: item, songId: songId)
-        await AudioSpectrumManager.shared.attachTap(to: item)
-        guard currentSessionId == activeSession, currentSong?.id == songId, !Task.isCancelled else { return }
         player.replaceCurrentItem(with: item)
 
-        // 4. 等待新音频准备就绪 (基于 KVO 异步挂起响应，0ms 盲等，0 CPU 占用)
+        // 若频谱动效开启，并发挂载音频探针（与 AVPlayer 缓冲并行，不再串行拖慢首帧出声）
+        if MenuBarIconManager.shared.isAnimationEnabled {
+            Task { @MainActor in
+                await AudioSpectrumManager.shared.attachTap(to: item)
+            }
+        }
+
         let isReady = await waitUntilReadyToPlay(item)
         guard isReady, currentSessionId == activeSession, currentSong?.id == songId, !Task.isCancelled else {
             if !isReady && currentSessionId == activeSession && currentSong?.id == songId {
@@ -292,8 +294,7 @@ extension PlayerManager {
             return
         }
 
-        // 5. 设置音量并起播 (0 爆音、0 杂波冲击声卡 DAC)
-        player.volume = Float(volume)
+        player.volume = Float(volume * sleepFadeGain)
         player.play()
         isPlaying = true
         isLoading = false
@@ -302,91 +303,52 @@ extension PlayerManager {
     }
 
     func loadAndPlay(songId: Int, sessionId: UUID) async {
-        // 0. 优先命中预加载缓冲池：达成 0ms 瞬间换轨与无缝起播
+        // 0. 优先命中预加载缓冲池
         if preloadedSongId == songId, let item = preloadedItem {
             AppLogger.playback.debug("命中预加载缓冲池: \(self.currentSong?.name ?? "", privacy: .private) (ID: \(songId))")
             self.currentAudioSpec = self.preloadedAudioSpec
             self.preloadedSongId = nil
             self.preloadedItem = nil
             self.preloadedAudioSpec = nil
-
             guard self.currentSessionId == sessionId else { return }
             await smoothlyTransitionToItem(item, forSongId: songId, sessionId: sessionId)
             return
         }
 
-        // 1. 优先检查本地是否已下载：支持完全离线播放、0 秒缓冲与无损本地解码
-        if let localURL = DownloadManager.shared.localAudioURL(for: songId) {
-            AppLogger.playback.debug("播放本地已下载音频: \(self.currentSong?.name ?? "", privacy: .private) -> \(localURL.lastPathComponent, privacy: .private)")
-            guard self.currentSessionId == sessionId && currentSong?.id == songId else { return }
-            let item = Self.makePlayerItem(url: localURL)
-            await smoothlyTransitionToItem(item, forSongId: songId, sessionId: sessionId)
-            return
-        }
-
-        // 2. 检查本地在线流媒体磁盘缓存（按当前音质匹配，二次收听 0 缓冲、0 流量、秒起播）
         let targetQuality = soundQuality.rawValue
-        if let cached = await StreamingCacheManager.shared.cachedAudio(for: songId, quality: targetQuality) {
-            AppLogger.playback.debug("播放本地流媒体缓存音频: \(self.currentSong?.name ?? "", privacy: .private) -> \(cached.url.lastPathComponent, privacy: .private)")
-            guard self.currentSessionId == sessionId && currentSong?.id == songId else { return }
-            self.currentAudioSpec = cached.spec
-            let item = Self.makePlayerItem(url: cached.url)
-            await smoothlyTransitionToItem(item, forSongId: songId, sessionId: sessionId)
-            return
-        }
-
-        // 3. 本地未下载且未缓存：若为本地导入歌曲 (songId < 0) 且本地文件不存在，直接提示错误，不请求网络
-        if songId < 0 {
-            guard self.currentSessionId == sessionId else { return }
-            isPlaying = false
-            isLoading = false
-            updateNowPlaying()
-            handlePlaybackFailure(for: songId)
-            return
-        }
-
-        // 4. 走网络流媒体加载
+        let songTitle = currentSong?.id == songId ? currentSong?.name : nil
+        let songArtist = currentSong?.id == songId ? currentSong?.displayArtist : nil
         do {
-            // 尝试当前设定的音质（songURLWithSpec 内部已含 VIP 换源与 320K 回退）
-            var (urlStr, audioSpec) = try await NetworkManager.shared.songURLWithSpec(
-                id: songId,
-                level: targetQuality
-            )
-            if (urlStr == nil || urlStr?.isEmpty == true), targetQuality != "standard" {
-                (urlStr, audioSpec) = try await NetworkManager.shared.songURLWithSpec(
-                    id: songId,
-                    level: "standard"
-                )
-            }
-
-            guard let finalUrl = urlStr, !finalUrl.isEmpty,
-                  let url = URL(string: finalUrl) else {
+            guard let source = try await resolveAudioSource(
+                songId: songId,
+                title: songTitle,
+                artist: songArtist,
+                quality: targetQuality
+            ) else {
                 guard self.currentSessionId == sessionId else { return }
+                isPlaying = false
                 isLoading = false
+                updateNowPlaying()
                 handlePlaybackFailure(for: songId)
                 return
             }
 
-            // 确保切歌时旧的网络请求不会覆盖当前最新的歌曲
             guard self.currentSessionId == sessionId && currentSong?.id == songId else { return }
+            self.currentAudioSpec = source.spec
 
-            self.currentAudioSpec = audioSpec
-
-            AppLogger.playback.info(
-                "开始播放在线音频: songId=\(songId) title=\(self.currentSong?.name ?? "", privacy: .private) url=\(finalUrl, privacy: .private) spec=\(audioSpec.technicalSummary, privacy: .public)"
-            )
-            let item = Self.makePlayerItem(url: url)
+            let item = Self.makePlayerItem(url: source.url)
             await smoothlyTransitionToItem(item, forSongId: songId, sessionId: sessionId)
 
-            // 启动流媒体边播边存后台静默缓存
-            let specToCache = audioSpec
-            Task {
-                await StreamingCacheManager.shared.cacheSongIfNeeded(
-                    songId: songId,
-                    quality: targetQuality,
-                    remoteURL: url,
-                    audioSpec: specToCache
-                )
+            if source.shouldCacheRemote {
+                let specToCache = source.spec
+                Task {
+                    await StreamingCacheManager.shared.cacheSongIfNeeded(
+                        songId: songId,
+                        quality: targetQuality,
+                        remoteURL: source.url,
+                        audioSpec: specToCache
+                    )
+                }
             }
         } catch {
             guard self.currentSessionId == sessionId else { return }
@@ -397,23 +359,14 @@ extension PlayerManager {
         }
     }
 
-    // MARK: - Lyrics Loading (Delegated to LyricsService)
+    // MARK: - Lyrics Loading
 
     func loadLyrics(for songId: Int, sessionId: UUID? = nil, initialLyrics: [LyricLine]? = nil) async {
-        // 0. 优先命中传入或预加载歌词
         if let initialLyrics, !initialLyrics.isEmpty {
-            if let sessionId = sessionId, self.currentSessionId != sessionId { return }
+            if let sessionId, self.currentSessionId != sessionId { return }
             self.lyrics = initialLyrics
             self.synchronizeLyricPosition(at: self.currentTime)
             self.isLoadingLyrics = false
-            return
-        }
-        if preloadedSongId == songId, let lyrics = preloadedLyrics, !lyrics.isEmpty {
-            if let sessionId = sessionId, self.currentSessionId != sessionId { return }
-            self.lyrics = lyrics
-            self.synchronizeLyricPosition(at: self.currentTime)
-            self.isLoadingLyrics = false
-            self.preloadedLyrics = nil
             return
         }
 
@@ -422,7 +375,7 @@ extension PlayerManager {
         currentLyricIndex = 0
 
         let fetched = await LyricsService.shared.fetchLyrics(for: songId)
-        if let sessionId = sessionId, self.currentSessionId != sessionId { return }
+        if let sessionId, self.currentSessionId != sessionId { return }
         self.lyrics = fetched
         self.synchronizeLyricPosition(at: self.currentTime)
         self.isLoadingLyrics = false

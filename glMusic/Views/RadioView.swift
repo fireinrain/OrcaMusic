@@ -194,17 +194,15 @@ struct RadioView: View {
     }
 
     private func errorView(_ msg: String) -> some View {
-        VStack(spacing: 14) {
-            Image(systemName: "dot.radiowaves.left.and.right")
-                .font(.system(size: 40))
-                .foregroundStyle(.tertiary)
-            Text(msg)
-                .font(.headline)
-                .foregroundStyle(.secondary)
-            Button("重新加载".localized) { Task { await loadData() } }
-                .buttonStyle(.bordered)
+        ContentStateView(
+            icon: "dot.radiowaves.left.and.right",
+            title: msg,
+            iconSize: 40,
+            minHeight: 260,
+            actionTitle: "重新加载".localized
+        ) {
+            Task { await loadData() }
         }
-        .frame(maxWidth: .infinity, minHeight: 260)
     }
 
     // MARK: - Data Loading

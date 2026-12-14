@@ -1,24 +1,15 @@
 import Foundation
 import AppKit
 import ImageIO
-import CryptoKit
 
 // MARK: - CDN 端云协同参数处理 (网易云音乐 CDN 原生动态缩略图注入)
 
 nonisolated func appendingCDNThumbnailParam(to urlStr: String, pixelSize: Int) -> String {
-    guard urlStr.contains("music.126.net") || urlStr.contains("126.net") else {
+    guard urlStr.contains("126.net"), !urlStr.contains("param=") else {
         return urlStr
     }
-    // 已包含尺寸参数则无需重复拼接
-    if urlStr.contains("param=") {
-        return urlStr
-    }
-    let param = "param=\(pixelSize)y\(pixelSize)"
-    if urlStr.contains("?") {
-        return "\(urlStr)&\(param)"
-    } else {
-        return "\(urlStr)?\(param)"
-    }
+    let sep = urlStr.contains("?") ? "&" : "?"
+    return "\(urlStr)\(sep)param=\(pixelSize)y\(pixelSize)"
 }
 
 // MARK: - 磁盘二级轻量缓存 (仅存储 Downsample 后的微缩图数据，秒开且极省磁盘)
@@ -35,16 +26,8 @@ nonisolated final class ThumbnailDiskCache: @unchecked Sendable {
     private var untrimmedWrittenBytes: UInt64 = 0
 
     convenience init() {
-        let baseDir: URL
-        if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil {
-            baseDir = FileManager.default.temporaryDirectory
-                .appendingPathComponent("glMusic_tests_\(ProcessInfo.processInfo.processIdentifier)", isDirectory: true)
-        } else {
-            baseDir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
-                ?? FileManager.default.temporaryDirectory
-        }
         self.init(
-            diskURL: baseDir.appendingPathComponent("glmusic_thumbnails", isDirectory: true),
+            diskURL: AppPaths.cacheSubdirectory("glmusic_thumbnails"),
             maxDiskBytes: Self.defaultMaxDiskBytes
         )
     }
@@ -59,21 +42,21 @@ nonisolated final class ThumbnailDiskCache: @unchecked Sendable {
     }
 
     private func filePath(for key: String) -> URL {
-        let hash = SHA256.hash(data: Data(key.utf8)).compactMap { String(format: "%02x", $0) }.joined()
-        return diskURL.appendingPathComponent(hash)
+        diskURL.appendingPathComponent(FastHash.sha256Hex(of: key))
     }
 
     nonisolated func data(forKey key: String) -> Data? {
         let file = filePath(for: key)
-        return ioQueue.sync {
-            guard fileManager.fileExists(atPath: file.path),
-                  let data = try? Data(contentsOf: file) else {
-                return nil
-            }
-            // 更新最近访问/修改时间以支持 LRU 淘汰
-            try? fileManager.setAttributes([.modificationDate: Date()], ofItemAtPath: file.path)
-            return data
+        // 无锁直接读取（写入使用 .atomic 保证读到的要么是完整文件要么不存在），不阻塞在写/淘汰队列后
+        guard let data = try? Data(contentsOf: file) else {
+            return nil
         }
+        // 异步排队更新 LRU 时间戳，保证先于后续 trimToLimitNow 生效且零阻塞读取热路径
+        let now = Date()
+        ioQueue.async { [weak self] in
+            try? self?.fileManager.setAttributes([.modificationDate: now], ofItemAtPath: file.path)
+        }
+        return data
     }
 
     nonisolated func setData(_ data: Data, forKey key: String) {
@@ -102,33 +85,27 @@ nonisolated final class ThumbnailDiskCache: @unchecked Sendable {
 
     private func trimToLimitIfNeededOnQueue() {
         let keys: [URLResourceKey] = [.isRegularFileKey, .fileSizeKey, .contentModificationDateKey]
+        let keySet = Set(keys)
         guard let urls = try? fileManager.contentsOfDirectory(
             at: diskURL,
             includingPropertiesForKeys: keys,
             options: [.skipsHiddenFiles]
         ) else { return }
 
-        struct Entry {
-            let url: URL
-            let size: UInt64
-            let modDate: Date
-        }
-
-        var entries: [Entry] = []
+        var entries: [(url: URL, size: UInt64, modDate: Date)] = []
+        entries.reserveCapacity(urls.count)
         var totalSize: UInt64 = 0
 
         for url in urls {
-            guard let values = try? url.resourceValues(forKeys: Set(keys)),
+            guard let values = try? url.resourceValues(forKeys: keySet),
                   values.isRegularFile == true else { continue }
             let size = UInt64(max(0, values.fileSize ?? 0))
-            let modDate = values.contentModificationDate ?? .distantPast
-            entries.append(Entry(url: url, size: size, modDate: modDate))
+            entries.append((url, size, values.contentModificationDate ?? .distantPast))
             totalSize += size
         }
 
         guard totalSize > maxDiskBytes else { return }
 
-        // 按修改时间从旧到新淘汰，裁剪至上限的 80%（避免每次写入都扫目录）
         let targetBytes = UInt64(Double(maxDiskBytes) * 0.8)
         entries.sort { $0.modDate < $1.modDate }
 
@@ -150,7 +127,7 @@ nonisolated final class ThumbnailDiskCache: @unchecked Sendable {
     }
 }
 
-// MARK: - 极速内存图片缓存 (O(1) 内存直读，避免重复网络加载与主线程图片解码)
+// MARK: - 极速内存图片缓存 (NSCache 原生线程安全，零外层锁竞争)
 
 nonisolated final class SongThumbnailCache: @unchecked Sendable {
     static let shared = SongThumbnailCache()
@@ -158,26 +135,21 @@ nonisolated final class SongThumbnailCache: @unchecked Sendable {
     static let backgroundCostLimitBytes = 48 * 1024 * 1024
 
     private let cache = NSCache<NSString, NSImage>()
-    private let lock = NSLock()
 
     var currentCostLimit: Int {
-        lock.withLock { cache.totalCostLimit }
+        cache.totalCostLimit
     }
 
     private init() {
         cache.countLimit = 1200
         cache.totalCostLimit = Self.activeCostLimitBytes
 
-        // 失去焦点切后台时真实收紧预算至 48MB，回到前台时恢复 96MB
         NotificationCenter.default.addObserver(
             forName: NSApplication.willResignActiveNotification,
             object: nil,
             queue: nil
         ) { [weak self] _ in
-            guard let self else { return }
-            self.lock.withLock {
-                self.cache.totalCostLimit = Self.backgroundCostLimitBytes
-            }
+            self?.cache.totalCostLimit = Self.backgroundCostLimitBytes
         }
 
         NotificationCenter.default.addObserver(
@@ -185,17 +157,12 @@ nonisolated final class SongThumbnailCache: @unchecked Sendable {
             object: nil,
             queue: nil
         ) { [weak self] _ in
-            guard let self else { return }
-            self.lock.withLock {
-                self.cache.totalCostLimit = Self.activeCostLimitBytes
-            }
+            self?.cache.totalCostLimit = Self.activeCostLimitBytes
         }
     }
 
     nonisolated func image(forKey key: String) -> NSImage? {
-        lock.withLock {
-            cache.object(forKey: key as NSString)
-        }
+        cache.object(forKey: key as NSString)
     }
 
     nonisolated func setImage(_ image: NSImage, forKey key: String) {
@@ -205,37 +172,28 @@ nonisolated final class SongThumbnailCache: @unchecked Sendable {
         } else {
             cost = max(1, Int(image.size.width * image.size.height * 4 * 4))
         }
-        lock.withLock {
-            cache.setObject(image, forKey: key as NSString, cost: cost)
-        }
+        cache.setObject(image, forKey: key as NSString, cost: cost)
     }
 
     nonisolated func removeImage(forKey key: String) {
-        lock.withLock {
-            cache.removeObject(forKey: key as NSString)
-        }
+        cache.removeObject(forKey: key as NSString)
     }
 
     nonisolated func removeAll() {
-        lock.withLock {
-            cache.removeAllObjects()
-        }
+        cache.removeAllObjects()
     }
 }
 
-// MARK: - ImagePipelineManager (Actor 任务去重、并发限流、后台硬解与级联取消)
+// MARK: - ImagePipelineManager (全链路请求去重、真取消传播、并发限流、后台硬解与零阻塞磁盘回写)
 
 actor ImagePipelineManager {
     static let shared = ImagePipelineManager()
 
-    /// 正在进行的下载与解码任务表 (Request Coalescing: 相同 URL 与规格的请求复用同一 Task)
     private var inFlightTasks: [String: (generation: UInt64, task: Task<CGImage?, Never>)] = [:]
-    /// 每个请求的活跃订阅者集合（使用唯一 UUID 幂等清理，避免重复递减）
     private var taskSubscribers: [String: Set<UUID>] = [:]
     private var taskGenerationCounter: UInt64 = 0
 
-    /// 并发限流槽位控制 (最大 6 个并发下载/硬解任务，防止滚动瞬发数十个 Task 导致 CPU 满载)
-    private let maxConcurrent: Int = 6
+    private let maxConcurrent: Int = 4
     private var runningCount: Int = 0
     private var waiters: [CheckedContinuation<Void, Never>] = []
 
@@ -251,14 +209,12 @@ actor ImagePipelineManager {
 
     private func releaseSlot() {
         if !waiters.isEmpty {
-            let next = waiters.removeFirst()
-            next.resume()
+            waiters.removeFirst().resume()
         } else {
             runningCount = max(0, runningCount - 1)
         }
     }
 
-    /// 取消或注销某个订阅者的关注，仅当该任务已无任何活跃订阅者时取消底层 Task
     func removeSubscriber(_ subscriberID: UUID, forKey cacheKey: String, generation: UInt64) {
         guard var subscribers = taskSubscribers[cacheKey] else { return }
         subscribers.remove(subscriberID)
@@ -273,43 +229,40 @@ actor ImagePipelineManager {
         }
     }
 
-    /// 加载并进行端云协同下采样 + 后台 ImageIO 硬解 + 二级缓存联动
-    /// - Parameters:
-    ///   - urlString: 远程或本地图片 URL 字符串
-    ///   - targetSize: 显示逻辑点尺寸 (pt)
-    ///   - scale: 屏幕像素倍率 (Retina 默认 2.0)
-    /// - Returns: 解码好的下采样 NSImage (主线程可 0ms 直接渲染)
-    func loadImage(for urlString: String?, targetSize: CGFloat, scale: CGFloat = 2.0) async -> NSImage? {
+    /// 内存快查不跳 actor；未命中时统一进入去重管线（磁盘读+网络下载+下采样全链路去重并真正传播取消）
+    nonisolated func loadImage(for urlString: String?, targetSize: CGFloat, scale: CGFloat = 2.0) async -> NSImage? {
         guard let urlStr = urlString, !urlStr.isEmpty else { return nil }
-
         let targetPixelSize = max(32, targetSize * scale)
         let cacheKey = Self.cacheKey(for: urlStr, targetSize: targetSize, scale: scale)
 
-        // 1. 检查内存缓存 (已是下采样后的就绪位图)
+        // 1. 零 actor 跳变直查内存缓存
         if let cached = SongThumbnailCache.shared.image(forKey: cacheKey) {
             return cached
         }
 
-        // 2. 检查本地磁盘二级缓存 (脱离 actor 串行执行，避免阻塞去重/取消调度)
-        let diskCG: CGImage? = await Task.detached(priority: .userInitiated) {
-            guard !Task.isCancelled,
-                  let diskData = ThumbnailDiskCache.shared.data(forKey: cacheKey) else { return nil }
-            return downsample(data: diskData, maxPixelSize: targetPixelSize)
-        }.value
+        return await loadUncachedImage(
+            urlStr: urlStr,
+            targetSize: targetSize,
+            targetPixelSize: targetPixelSize,
+            cacheKey: cacheKey
+        )
+    }
 
-        if let cgThumb = diskCG {
-            let diskImage = NSImage(cgImage: cgThumb, size: CGSize(width: targetSize, height: targetSize))
-            SongThumbnailCache.shared.setImage(diskImage, forKey: cacheKey)
-            return diskImage
+    private func loadUncachedImage(
+        urlStr: String,
+        targetSize: CGFloat,
+        targetPixelSize: CGFloat,
+        cacheKey: String
+    ) async -> NSImage? {
+        if let cached = SongThumbnailCache.shared.image(forKey: cacheKey) {
+            return cached
         }
-
         guard !Task.isCancelled else { return nil }
 
         let subscriberID = UUID()
         let taskGeneration: UInt64
         let sharedTask: Task<CGImage?, Never>
 
-        // 3. 检查是否有相同的任务正在进行中 (请求去重与级联取消)
         if let existing = inFlightTasks[cacheKey] {
             taskGeneration = existing.generation
             sharedTask = existing.task
@@ -319,19 +272,29 @@ actor ImagePipelineManager {
             let generation = taskGenerationCounter
             taskGeneration = generation
 
-            // 4. 先申请并发槽位，再把耗时网络读取与 ImageIO 解码放到 detached 后台并发执行
-            let task = Task<CGImage?, Never>(priority: .userInitiated) {
+            // 使用 Task.detached 彻底脱离 ImagePipelineManager actor 执行器，避免磁盘 I/O 与解码阻塞取消回调；
+            // 同时将磁盘解码与网络下载统一纳入并发限流，防止快速滚动时多核同时解码导致 CPU 飙升
+            let task = Task.detached(priority: .userInitiated) { [weak self] () -> CGImage? in
+                guard let self, !Task.isCancelled else { return nil }
                 await self.acquireSlot()
-                let cgThumb = await Task.detached(priority: .userInitiated) { () -> CGImage? in
-                    guard !Task.isCancelled else { return nil }
-                    return await Self.fetchAndDecodeCGImage(
-                        urlStr: urlStr,
-                        targetPixelSize: targetPixelSize,
-                        cacheKey: cacheKey
-                    )
-                }.value
-                self.releaseSlot()
-                return cgThumb
+                let result: CGImage?
+                if Task.isCancelled {
+                    result = nil
+                } else if let diskCG = Self.loadFromDisk(cacheKey: cacheKey, targetPixelSize: targetPixelSize) {
+                    Self.storeMemoryCache(cgImage: diskCG, targetSize: targetSize, cacheKey: cacheKey)
+                    result = diskCG
+                } else if let cgThumb = await Self.fetchAndDecodeCGImage(
+                    urlStr: urlStr,
+                    targetPixelSize: targetPixelSize,
+                    cacheKey: cacheKey
+                ) {
+                    Self.storeMemoryCache(cgImage: cgThumb, targetSize: targetSize, cacheKey: cacheKey)
+                    result = cgThumb
+                } else {
+                    result = nil
+                }
+                await self.releaseSlot()
+                return result
             }
 
             sharedTask = task
@@ -357,15 +320,27 @@ actor ImagePipelineManager {
             taskSubscribers.removeValue(forKey: cacheKey)
         }
 
+        if let cached = SongThumbnailCache.shared.image(forKey: cacheKey) {
+            return cached
+        }
         guard let finalCG else { return nil }
-        let finalImage = NSImage(cgImage: finalCG, size: CGSize(width: targetSize, height: targetSize))
-        SongThumbnailCache.shared.setImage(finalImage, forKey: cacheKey)
-        return finalImage
+        return NSImage(cgImage: finalCG, size: CGSize(width: targetSize, height: targetSize))
     }
 
     nonisolated static func cacheKey(for urlStr: String, targetSize: CGFloat, scale: CGFloat = 2.0) -> String {
         let targetPixelSize = max(32, targetSize * scale)
         return "cover_\(urlStr)_\(Int(targetPixelSize))"
+    }
+
+    private nonisolated static func storeMemoryCache(cgImage: CGImage, targetSize: CGFloat, cacheKey: String) {
+        let img = NSImage(cgImage: cgImage, size: CGSize(width: targetSize, height: targetSize))
+        SongThumbnailCache.shared.setImage(img, forKey: cacheKey)
+    }
+
+    private nonisolated static func loadFromDisk(cacheKey: String, targetPixelSize: CGFloat) -> CGImage? {
+        guard !Task.isCancelled,
+              let diskData = ThumbnailDiskCache.shared.data(forKey: cacheKey) else { return nil }
+        return downsample(data: diskData, maxPixelSize: targetPixelSize)
     }
 
     private nonisolated static func fetchAndDecodeCGImage(
@@ -386,60 +361,54 @@ actor ImagePipelineManager {
             return nil
         }
 
-        guard let cgThumb = downsample(data: data, maxPixelSize: targetPixelSize) else {
+        guard !Task.isCancelled,
+              let cgThumb = downsample(data: data, maxPixelSize: targetPixelSize) else {
             return nil
         }
 
-        if let jpegData = encodeCGImageToJPEG(image: cgThumb) {
-            ThumbnailDiskCache.shared.setData(jpegData, forKey: cacheKey)
+        // 若 CDN 已返回压缩后的缩略图（<= 120KB，例如 ?param=400y400），直接落盘，彻底省去 CPU JPEG 重编码开销
+        if data.count <= 120_000 {
+            ThumbnailDiskCache.shared.setData(data, forKey: cacheKey)
+        } else {
+            Task.detached(priority: .utility) {
+                if let jpegData = encodeCGImageToJPEG(image: cgThumb) {
+                    ThumbnailDiskCache.shared.setData(jpegData, forKey: cacheKey)
+                }
+            }
         }
 
         return cgThumb
     }
 }
 
+// MARK: - ImageIO 纯底层高质量硬解与下采样引擎
 
-// MARK: - ImageIO 纯底层高质量硬解与下采样引擎 (Apple 官方推荐零内存暴涨方案)
+private nonisolated func downsample(source: CGImageSource, maxPixelSize: CGFloat) -> CGImage? {
+    let options: [CFString: Any] = [
+        kCGImageSourceCreateThumbnailFromImageAlways: true,
+        kCGImageSourceShouldCacheImmediately: true,
+        kCGImageSourceCreateThumbnailWithTransform: true,
+        kCGImageSourceThumbnailMaxPixelSize: maxPixelSize
+    ]
+    return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+}
 
-/// 纯后台 ImageIO 线程安全下采样引擎 (从内存 Data 解码)
-/// 强制开启 kCGImageSourceShouldCacheImmediately: true，确保 100% 后台解压位图，禁止主线程解码
 nonisolated func downsample(data: Data, maxPixelSize: CGFloat) -> CGImage? {
-    let sourceOptions: [CFString: Any] = [
-        kCGImageSourceShouldCache: false
-    ]
-    guard let source = CGImageSourceCreateWithData(data as CFData, sourceOptions as CFDictionary) else {
+    let sourceOptions = [kCGImageSourceShouldCache: false] as CFDictionary
+    guard let source = CGImageSourceCreateWithData(data as CFData, sourceOptions) else {
         return nil
     }
-
-    let thumbnailOptions: [CFString: Any] = [
-        kCGImageSourceCreateThumbnailFromImageAlways: true,
-        kCGImageSourceShouldCacheImmediately: true, // 核心！强制在后台线程执行解压与解码
-        kCGImageSourceCreateThumbnailWithTransform: true,
-        kCGImageSourceThumbnailMaxPixelSize: maxPixelSize
-    ]
-    return CGImageSourceCreateThumbnailAtIndex(source, 0, thumbnailOptions as CFDictionary)
+    return downsample(source: source, maxPixelSize: maxPixelSize)
 }
 
-/// 纯后台 ImageIO 线程安全下采样引擎 (从本地文件 URL 解码)
-/// 强制开启 kCGImageSourceShouldCacheImmediately: true，确保 100% 后台解压位图，禁止主线程解码
 nonisolated func downsample(url: URL, maxPixelSize: CGFloat) -> CGImage? {
-    let sourceOptions: [CFString: Any] = [
-        kCGImageSourceShouldCache: false
-    ]
-    guard let source = CGImageSourceCreateWithURL(url as CFURL, sourceOptions as CFDictionary) else {
+    let sourceOptions = [kCGImageSourceShouldCache: false] as CFDictionary
+    guard let source = CGImageSourceCreateWithURL(url as CFURL, sourceOptions) else {
         return nil
     }
-
-    let thumbnailOptions: [CFString: Any] = [
-        kCGImageSourceCreateThumbnailFromImageAlways: true,
-        kCGImageSourceShouldCacheImmediately: true, // 核心！强制在后台线程执行解压与解码
-        kCGImageSourceCreateThumbnailWithTransform: true,
-        kCGImageSourceThumbnailMaxPixelSize: maxPixelSize
-    ]
-    return CGImageSourceCreateThumbnailAtIndex(source, 0, thumbnailOptions as CFDictionary)
+    return downsample(source: source, maxPixelSize: maxPixelSize)
 }
 
-/// 将 CGImage 编码为轻量 JPEG 数据，用于写入微缩图磁盘缓存 (后台执行，极低 IO 消耗)
 nonisolated func encodeCGImageToJPEG(image: CGImage, quality: CGFloat = 0.82) -> Data? {
     let data = NSMutableData()
     guard let destination = CGImageDestinationCreateWithData(
@@ -447,12 +416,8 @@ nonisolated func encodeCGImageToJPEG(image: CGImage, quality: CGFloat = 0.82) ->
         "public.jpeg" as CFString,
         1,
         nil
-    ) else {
-        return nil
-    }
-    let options: [CFString: Any] = [
-        kCGImageDestinationLossyCompressionQuality: quality
-    ]
+    ) else { return nil }
+    let options: [CFString: Any] = [kCGImageDestinationLossyCompressionQuality: quality]
     CGImageDestinationAddImage(destination, image, options as CFDictionary)
     guard CGImageDestinationFinalize(destination) else { return nil }
     return data as Data

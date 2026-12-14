@@ -7,32 +7,19 @@
 
 import SwiftUI
 
-/// 清新主题切换卡片与选择器组件
 struct ThemePickerView: View {
     @Environment(ThemeManager.self) private var themeManager
     var onSelect: (() -> Void)?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 8) {
-                Image(systemName: "paintpalette.fill")
-                    .foregroundStyle(themeManager.accentColor)
-                    .font(.system(size: 15))
-                Text("个性化主题".localized)
-                    .font(.headline)
-                Spacer()
-                Text(themeManager.currentTheme.localizedName)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
+            PopoverPickerHeader(
+                icon: "paintpalette.fill",
+                title: "个性化主题".localized,
+                trailingText: themeManager.currentTheme.localizedName,
+                subtitle: "为应用选择一套你喜欢的清新色调，实时同步至全站操作、指示器与动效".localized
+            )
 
-            Text("为应用选择一套你喜欢的清新色调，实时同步至全站操作、指示器与动效".localized)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-
-            Divider()
-
-            // 6 款清新主题网格
             LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
                 ForEach(AppTheme.allCases) { theme in
                     let isSelected = themeManager.currentTheme == theme
@@ -41,7 +28,6 @@ struct ThemePickerView: View {
                         onSelect?()
                     } label: {
                         HStack(spacing: 10) {
-                            // 色彩圆环
                             ZStack {
                                 Circle()
                                     .fill(
@@ -92,16 +78,15 @@ struct ThemePickerView: View {
     }
 }
 
-/// 放置在侧边栏底部的快捷主题切换按钮
 struct ThemePickerButton: View {
     @Environment(ThemeManager.self) private var themeManager
     @State private var showPopover = false
-    @State private var isHovered = false
 
     var body: some View {
-        Button {
-            showPopover.toggle()
-        } label: {
+        SidebarFooterPillButton(
+            helpText: "切换清新主题（当前: %@）".localized(with: themeManager.currentTheme.localizedName),
+            isPresented: $showPopover
+        ) {
             HStack(spacing: 5) {
                 Circle()
                     .fill(
@@ -117,25 +102,8 @@ struct ThemePickerButton: View {
                     .foregroundStyle(.primary)
                     .lineLimit(1)
             }
-            .frame(maxWidth: .infinity)
-            .frame(height: 26)
-            .background(
-                RoundedRectangle(cornerRadius: 6)
-                    .fill(isHovered ? Color.primary.opacity(0.08) : Color.primary.opacity(0.04))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 6)
-                    .stroke(Color.primary.opacity(isHovered ? 0.12 : 0.04), lineWidth: 0.5)
-            )
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .onHover { isHovered = $0 }
-        .help("切换清新主题（当前: %@）".localized(with: themeManager.currentTheme.localizedName))
-        .popover(isPresented: $showPopover, arrowEdge: .top) {
-            ThemePickerView {
-                showPopover = false
-            }
+        } popoverContent: {
+            ThemePickerView { showPopover = false }
         }
     }
 }

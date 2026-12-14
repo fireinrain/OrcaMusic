@@ -10,34 +10,30 @@ import NeteaseCloudMusicAPI
 
 struct DesktopLyricsView: View {
     var manager: DesktopLyricsManager
-    @Environment(PlayerManager.self) private var player
-    @Environment(ThemeManager.self) private var themeManager
-    @Environment(LanguageManager.self) private var languageManager
-
     @State private var isHovered: Bool = false
     @State private var resizeStartSize: CGSize?
 
     var body: some View {
+        let showControls = (isHovered || manager.isShowingSettings) && !manager.isLocked
         ZStack {
-            // MARK: - 可自定义的自适应背景层
             panelBackground
 
-            // MARK: - 双行歌词核心展示区 (独立隔离渲染，垂直水平稳定居中，绝不随 hover 改变任何边距或 frame)
             DesktopLyricsDisplayArea(manager: manager)
                 .allowsHitTesting(false)
                 .padding(.horizontal, 24)
                 .padding(.top, 14)
                 .padding(.bottom, 6)
 
-            // MARK: - 悬停控制栏 (固定在顶部，使用 opacity 与 hitTesting 控制显隐，不动态增删视图结构)
-            VStack {
-                hoverControlBar
-                    .opacity((isHovered || manager.isShowingSettings) && !manager.isLocked ? 1 : 0)
-                    .allowsHitTesting((isHovered || manager.isShowingSettings) && !manager.isLocked)
-                Spacer()
+            // 隔离播控条到独立子视图，避免 player.isPlaying 变化触发整个毛玻璃面板重绘
+            if showControls {
+                VStack {
+                    DesktopHoverControlBar(manager: manager)
+                    Spacer()
+                }
+                .padding(.horizontal, 8)
+                .padding(.top, 4)
+                .transition(.opacity)
             }
-            .padding(.horizontal, 8)
-            .padding(.top, 4)
 
             // MARK: - 右下角窗口尺寸调节拉手 (未锁定且悬停时可见，不改变布局几何)
             VStack {
@@ -144,10 +140,14 @@ struct DesktopLyricsView: View {
                 .shadow(color: .black.opacity(0.2), radius: 10, y: 4)
         }
     }
+}
 
-    // MARK: - 悬停控制条
+private struct DesktopHoverControlBar: View {
+    var manager: DesktopLyricsManager
+    @Environment(PlayerManager.self) private var player
+    @Environment(ThemeManager.self) private var themeManager
 
-    private var hoverControlBar: some View {
+    var body: some View {
         HStack(spacing: 12) {
             // 拖拽手柄指示
             Image(systemName: "line.3.horizontal")

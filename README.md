@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Release-v0.4.4-0071e3?style=flat-square" alt="Version" />
+  <img src="https://img.shields.io/badge/Release-v0.4.5-0071e3?style=flat-square" alt="Version" />
   <img src="https://img.shields.io/badge/Platform-macOS%2015.0%2B-black?style=flat-square&logo=apple" alt="Platform" />
   <img src="https://img.shields.io/badge/Language-Swift%205%20%2F%206-F05138?style=flat-square&logo=swift" alt="Language" />
   <img src="https://img.shields.io/badge/Framework-SwiftUI%20%2F%20Observation-0071e3?style=flat-square" alt="Framework" />
@@ -33,13 +33,15 @@
 
 ## ![alt text](camera.macro.png) 程序截图
 
-<img width="1563" height="982" alt="glMusic 歌词界面" src="https://github.com/user-attachments/assets/057d1d26-a2fd-4636-b532-115b053ede10" />
+<img width="500" height="340" alt="Screenshot 2026-12-14 at 17 14 55" src="https://github.com/user-attachments/assets/b2e3eff2-054b-4012-86d2-89e8b2e0c209" />
 
-<img width="1563" height="982" alt="glMusic 浏览页面" src="https://github.com/user-attachments/assets/04dce898-24cb-4317-a217-84ec6a937d42" />
+<img width="500" height="340" alt="Screenshot 2026-12-14 at 17 21 11" src="https://github.com/user-attachments/assets/8369091d-c554-49f2-8e45-180cf5224db6" />
 
-<img width="1563" height="982" alt="glMusic 电台与播客" src="https://github.com/user-attachments/assets/df4023ef-d8ef-4f40-bee1-e075789aba91" />
+<img width="500" height="340" alt="Screenshot 2026-12-14 at 17 22 31" src="https://github.com/user-attachments/assets/843d5b9f-3bad-4a85-a672-11e971b113b9" />
 
-<img width="1563" height="982" alt="glMusic 歌手详情" src="https://github.com/user-attachments/assets/007f3c80-9084-47f7-ac03-02c80713b863" />
+<img width="500" height="340" alt="Screenshot 2026-12-14 at 17 16 00" src="https://github.com/user-attachments/assets/d2d3b629-12ac-414d-9e41-f4057aabf490" />
+
+<img width="500" height="340" alt="Screenshot 2026-12-14 at 17 14 32" src="https://github.com/user-attachments/assets/6be7c0fd-a504-406b-8a6a-a86e7eb16b92" />
 
 ---
 
@@ -49,9 +51,9 @@
 - **原生 EAPI / WeAPI 直连架构（零后台服务依赖）**：
   - 彻底摆脱以往必须在本地运行 Node.js 3000 端口服务 (`Binaryify/NeteaseCloudMusicApi`) 的繁琐配置；
   - 基于原生 Swift SDK（[NeteaseCloudMusicAPI-Swift](https://github.com/Lincb522/NeteaseCloudMusicAPI-Swift)）原生加密引擎直接与网易云服务器通信，低延迟、高并发、开箱即用。
-- **VIP 试听突破与智能解灰换源**：
-  - 内置高质量智能解灰引擎（集成 GD 音乐台等直连音源）；
-  - 自动识别 VIP 歌曲试听片段（30 秒/45 秒限制）及无版权灰色歌曲，秒级自动匹配 **320kbps 完整高品质音频**，在线播放与离线下载彻底告别播放截断。
+- **VIP 试听突破与可配置音源管理**：
+  - 内置音源匹配框架（默认集成 GD 音乐台，支持在设置中导入本地 `.js` 音源脚本或添加自定义 HTTP / 自建后端服务地址，并自由调整优先级与启停）；
+  - 自动识别 VIP 歌曲试听片段（30 秒/45 秒限制）及无版权灰色歌曲，传入歌名、歌手与目标音质精准匹配；试听片段禁止写入流媒体磁盘缓存并展示 `试听 30s` 徽标提示，登录或退出账号时自动同步清理旧缓存。
 - **播放栏音质即时切换 (SoundQualityType Menu)**：
   - 底部悬浮播放栏（PlayerBar）新增紧凑精致的 Apple Music 风格音质角标，位于「喜欢 (Like)」按钮正前方；
   - 原生下拉菜单支持一键切换 **标准 (128K)**、**极高 (320K)**、**无损 (FLAC)**、**Hi-Res**、**高清环绕声**、**沉浸环绕声**、**超清母带**；
@@ -200,6 +202,7 @@
 | `⇧ + ⌘ + D` | 打开 / 隐藏**桌面悬浮歌词** |
 | `⇧ + ⌘ + L` | **锁定 / 解锁**桌面歌词窗口 |
 | `⌘ + O` | **导入本地音频文件或文件夹** |
+| `⌘ + ,` | 打开**音源与试听设置**（导入 JS 脚本 / 自定义服务 / 清空音频缓存） |
 | `⌘ + [` | 返回上一级页面 |
 | `ESC` | 退出全屏动态歌词视图 |
 | `Tab` | 切换界面焦点元素进行键盘导航 |
@@ -223,6 +226,7 @@ glMusic/
 ├── HistoryManager.swift              # 本地播放历史记录管理器：播放足迹持久化与增删改查
 ├── UpdateManager.swift (+Installer)  # 可信自动更新管理器：Codesign 校验、原子备份回滚、下载替换
 ├── LanguageManager.swift             # 国际化语言管理器：简体/英文/繁体实时免重启无缝切换
+├── AudioSourceManager.swift          # 可配置音源管理器：JS 脚本导入、自定义 HTTP/后端服务、优先级排序与线程安全同步
 ├── AudioDeviceManager.swift          # CoreAudio 音频设备管理器：输出设备枚举与热切换
 ├── AudioSpectrumManager.swift (+Analysis) # 实时音频频谱引擎：MTAudioProcessingTap + vDSP FFT 三频段 (Bass/Mid/Treble) 声学律动
 ├── MenuBarIconManager.swift (+Popover) # 状态栏动效管理器：音符独立切片渲染、沉底大行程律动、全屏弹出层与平滑归位
@@ -247,6 +251,9 @@ glMusic/
     ├── HistoryView.swift             # 「播放历史」专属视图 (足迹列表、一键播放、记录清理)
     ├── DownloadedSongsView.swift     # 「本地与下载」专属资料库页面 (拖拽接收/胶囊筛选/访达定位)
     ├── AudioDevicePickerView.swift   # 音频输出设备切换弹出组件
+    ├── AudioQualityBadgeView.swift   # 音质规格徽标与试听 30s 状态弹窗组件
+    ├── AudioSourceSettingsView.swift # 音源优先级配置、JS 脚本导入与流媒体缓存管理面板
+    ├── SharedUIComponents.swift      # 全局可复用 SwiftUI 高性能视图组件与格式化器集合
     ├── LanguagePickerView.swift      # 多语言切换弹窗
     ├── UpdateModalView.swift         # 新版本检测与升级提示弹窗
     ├── ThemePickerView.swift         # 主题选择弹出面板与网格卡片
@@ -326,6 +333,20 @@ sudo xattr -dr com.apple.quarantine /Applications/glMusic.app
 ---
 
 ## 📝 更新日志 (Release Notes)
+
+### [v0.4.5] - 2026-12-14
+#### 🎛️ 可配置音源管理、30s 试听缓存隔离与 UI 架构精简
+- **🔌 可配置音源优先级框架 (`AudioSourceManager` & `AudioSourceSettingsView`)**：
+  - 接入 SDK `JSScriptSource`、`CustomURLSource` 与 `ServerUnblockSource` 完整能力，新增「音源与试听设置」面板（支持菜单栏 `⌘,`、侧边栏底部入口与播放条音质弹窗直达）；
+  - 支持用户导入本地 `.js` 音源脚本（兼容洛雪插件 `globalThis.lx` 与通用 `getUrl` 格式）以及添加自定义 HTTP API / 自建后端服务（`/song/url/match`、`/song/url/ncmget`），支持开关、上下调整优先级、恢复默认与 URL/脚本边界校验；
+  - `NetworkAPI.songURLWithSpec` 自动补全歌曲 **歌名与歌手** 参数匹配音源（调用方直传或自动回查 `songDetail`），高音质未命中时自动降级 `320` 重试，并根据实际返回扩展名校准 `AudioQualitySpec` 规格展示。
+- **🛡️ 30s 试听片段识别与磁盘缓存隔离**：
+  - 修复仅获取到 30s 试听链接时仍被 `StreamingCacheManager` 落盘缓存的问题（`isTrial == true` 时禁止写入缓存，读取旧记录若标记为试听会自动清理）；
+  - `NetworkAuth` 在登录或退出账号导致 `cookie` 变更时同步清空 `APICache` 与 `StreamingCacheManager`，彻底消除游客期 30s 试听缓存污染 VIP 登录后播放的隐患；
+  - 下载任务若最终仅返回试听片段将拒绝落盘并明确报错提示；播放条 `AudioQualityBadgeView` 新增橙色 `试听 30s` 徽标与音频来源展示。
+- **✨ 视图组件整合、窗口工具栏重构与测试基准完善**：
+  - 抽取统一复用组件库 `SharedUIComponents`，统一多处列表、卡片、弹窗头部与侧边栏胶囊按钮实现；优化 `WindowToolbarAccessor` 标题栏/侧边栏折叠对齐与 `README.md` 程序截图；
+  - 新增 `AudioSourceManagerTests`、`SidebarToggleTests` 与 `PerformanceBenchmarkTests`，补充试听缓存隔离测试，全工程保持 Swift 6 严格并发 **0 编译警告** 与 **63 项单元测试全部通过**。
 
 ### [v0.4.4] - 2026-12-13
 #### 🛡️ 全链路安全加固、严格并发零警告闭环与性能深度治理

@@ -82,7 +82,17 @@ nonisolated struct APISong: Codable, Identifiable, Hashable, Sendable {
     }
 
     var displayArtist: String {
-        let names = (artists ?? []).compactMap(\.name).filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+        guard let artists, !artists.isEmpty else { return "未知艺人" }
+        if artists.count == 1 {
+            if let name = artists[0].name, !name.isEmpty, name.contains(where: { !$0.isWhitespace }) {
+                return name
+            }
+            return "未知艺人"
+        }
+        let names = artists.compactMap { artist -> String? in
+            guard let name = artist.name, !name.isEmpty, name.contains(where: { !$0.isWhitespace }) else { return nil }
+            return name
+        }
         return names.isEmpty ? "未知艺人" : names.joined(separator: " / ")
     }
     var displayAlbum: String { album?.name ?? "" }
@@ -90,8 +100,10 @@ nonisolated struct APISong: Codable, Identifiable, Hashable, Sendable {
     var durationMs: Int { duration ?? 0 }
 
     var durationText: String {
-        let totalSeconds = durationMs / 1000
-        return String(format: "%d:%02d", totalSeconds / 60, totalSeconds % 60)
+        let totalSeconds = max(0, durationMs / 1000)
+        let m = totalSeconds / 60
+        let s = totalSeconds % 60
+        return s < 10 ? "\(m):0\(s)" : "\(m):\(s)"
     }
 
     func hash(into hasher: inout Hasher) { hasher.combine(id) }
@@ -113,10 +125,6 @@ nonisolated struct APIAlbumBrief: Codable, Identifiable, Hashable, Sendable {
     let id: Int?
     let name: String?
     let picUrl: String?
-
-    var coverUrl: String? {
-        picUrl?.httpsURL
-    }
 }
 
 // MARK: - Search
@@ -129,27 +137,6 @@ nonisolated struct SearchResponse: Codable, Sendable {
 nonisolated struct SearchResult: Codable, Sendable {
     let songs: [APISong]?
     let songCount: Int?
-}
-
-// MARK: - Song URL
-
-nonisolated struct SongURLResponse: Codable, Sendable {
-    let data: [SongURLData]?
-    let code: Int?
-}
-
-nonisolated struct SongURLData: Codable, Sendable {
-    let id: Int
-    let url: String?
-    let bitrate: Int?
-    let size: Int?
-    let type: String?
-
-    enum CodingKeys: String, CodingKey {
-        case id, url
-        case bitrate = "br"
-        case size, type
-    }
 }
 
 // MARK: - Song Detail
@@ -175,55 +162,96 @@ nonisolated struct LyricContent: Codable, Sendable {
 
 // MARK: - Parsed Lyric Word & Line
 
-struct LyricWord: Identifiable, Equatable {
+nonisolated struct LyricWord: Identifiable, Equatable, Sendable {
     let id = UUID()
     let time: TimeInterval      // 绝对开始时间 (秒)
     let duration: TimeInterval  // 持续时长 (秒)
     let text: String            // 单字/词文本
 }
 
-struct LyricLine: Identifiable, Equatable {
+nonisolated struct LyricLine: Identifiable, Equatable, Sendable {
     let id = UUID()
     let time: TimeInterval
     let text: String
     var translation: String?
-    var duration: TimeInterval = 0
-    var words: [LyricWord] = []
+    var duration: TimeInterval
+    let words: [LyricWord]
+    /// 预计算每词累计字符权重前缀和（长度 = words.count + 1），使 30Hz 逐字进度计算降为 O(log w) 零分配
+    private let wordPrefixUnits: [Double]
+    private let totalWordUnits: Double
+    private let wordLineStart: TimeInterval
+    private let wordLineEnd: TimeInterval
+
+    init(
+        time: TimeInterval,
+        text: String,
+        translation: String? = nil,
+        duration: TimeInterval = 0,
+        words: [LyricWord] = []
+    ) {
+        self.time = time
+        self.text = text
+        self.translation = translation
+        self.duration = duration
+        self.words = words
+        if words.isEmpty {
+            self.wordPrefixUnits = []
+            self.totalWordUnits = 0
+            self.wordLineStart = time
+            self.wordLineEnd = time + duration
+        } else {
+            var prefixes: [Double] = []
+            prefixes.reserveCapacity(words.count + 1)
+            prefixes.append(0)
+            var sum: Double = 0
+            for word in words {
+                sum += max(1.0, Double(word.text.count))
+                prefixes.append(sum)
+            }
+            self.wordPrefixUnits = prefixes
+            self.totalWordUnits = sum
+            self.wordLineStart = words[0].time
+            let last = words[words.count - 1]
+            self.wordLineEnd = last.time + last.duration
+        }
+    }
 
     var isWordSynced: Bool {
         !words.isEmpty
     }
 
-    /// 根据当前播放时间计算精准高亮进度 (0.0 ~ 1.0)
+    /// 根据当前播放时间计算精准高亮进度 (0.0 ~ 1.0)，逐字歌词采用 O(log w) 二分查找 + 预计算权重前缀和
     func progress(at currentTime: TimeInterval) -> Double {
-        if isWordSynced {
-            guard !words.isEmpty else { return 0 }
-            let lineStart = words.first?.time ?? time
-            let lineEnd = (words.last?.time ?? time) + (words.last?.duration ?? duration)
+        if !words.isEmpty {
+            if currentTime < wordLineStart { return 0.0 }
+            if currentTime >= wordLineEnd { return 1.0 }
+            guard totalWordUnits > 0 else { return 0.0 }
 
-            if currentTime < lineStart { return 0.0 }
-            if currentTime >= lineEnd { return 1.0 }
-
-            var completedUnits: Double = 0
-            var totalUnits: Double = 0
-
-            for word in words {
-                let units = max(1.0, Double(word.text.count))
-                totalUnits += units
-
-                if currentTime <= word.time {
-                    // 尚未唱到
-                } else if currentTime >= word.time + word.duration {
-                    // 该字已经唱完
-                    completedUnits += units
+            // 二分查找最后一个 start <= currentTime 的词
+            var lo = 0
+            var hi = words.count - 1
+            while lo < hi {
+                let mid = (lo + hi + 1) >> 1
+                if words[mid].time <= currentTime {
+                    lo = mid
                 } else {
-                    // 正在唱
-                    let progress = (currentTime - word.time) / max(0.01, word.duration)
-                    completedUnits += units * min(1.0, max(0.0, progress))
+                    hi = mid - 1
                 }
             }
 
-            return totalUnits > 0 ? min(1.0, max(0.0, completedUnits / totalUnits)) : 0.0
+            let word = words[lo]
+            let prevUnits = wordPrefixUnits[lo]
+            let wordUnits = wordPrefixUnits[lo + 1] - prevUnits
+            let completedUnits: Double
+            if currentTime <= word.time {
+                completedUnits = prevUnits
+            } else if currentTime >= word.time + word.duration {
+                completedUnits = prevUnits + wordUnits
+            } else {
+                let frac = (currentTime - word.time) / max(0.01, word.duration)
+                completedUnits = prevUnits + wordUnits * min(1.0, max(0.0, frac))
+            }
+            return min(1.0, max(0.0, completedUnits / totalWordUnits))
         } else {
             // 普通 LRC 智能演唱时长估算
             let lineStart = time

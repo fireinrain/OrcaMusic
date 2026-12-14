@@ -7,26 +7,32 @@
 //
 
 import Foundation
-import AppKit
+import os
 @preconcurrency import NeteaseCloudMusicAPI
 
-// MARK: - Network Manager (原生直连 + 智能解灰)
+// MARK: - Network Manager (原生直连 + 智能解灰 + 内存 Cookie 缓存)
 
 final class NetworkManager: @unchecked Sendable {
     static let shared = NetworkManager()
 
-    /// 官方原生 EAPI / WeAPI 直连客户端（无需本地 Node.js 3000 服务）
+    /// UnblockManager 内部在构造阶段注册完音源后仅做只读遍历，且 JSScriptSource 自带线程隔离
+    private nonisolated struct UnblockSnapshot: @unchecked Sendable {
+        var enabled: Bool
+        var manager: UnblockManager
+    }
+
     public private(set) var client: NCMClient
+    nonisolated private let unblockLock: OSAllocatedUnfairLock<UnblockSnapshot>
 
-    /// 第三方智能换源解灰管理器（解决 VIP 试听 30s/45s 限制及无版权灰色歌曲）
-    public let unblockManager: UnblockManager
+    nonisolated var autoUnblockEnabled: Bool {
+        unblockLock.withLock { $0.enabled }
+    }
 
-    /// 智能解灰总开关
-    public var autoUnblockEnabled: Bool = true
+    /// 内存缓存 Cookie，避免每次 isLoggedIn / cookie 读取都触发同步 Keychain XPC (~5.6ms/次 -> <0.0001ms)
+    nonisolated let cookieCacheLock = OSAllocatedUnfairLock<String?>(initialState: nil)
 
     static func makeClient() -> NCMClient {
         let newClient = NCMClient()
-        // 关闭 SDK 内部 autoUnblock，统一由 NetworkManager / PlayerManager 安全接管，避免 Cocoa 字典修改崩溃
         newClient.autoUnblock = false
         return newClient
     }
@@ -37,30 +43,43 @@ final class NetworkManager: @unchecked Sendable {
 
     private init() {
         self.client = Self.makeClient()
-        self.unblockManager = UnblockManager()
+        let initialEnabled = AudioSourceManager.loadAutoUnblockEnabled()
+        let initialConfigs = AudioSourceManager.loadConfigsSync(from: AppPaths.appSupportFile("audio_sources.json"))
+        let initialManager = AudioSourceManager.buildSDKManager(from: initialConfigs)
+        self.unblockLock = OSAllocatedUnfairLock(
+            initialState: UnblockSnapshot(enabled: initialEnabled, manager: initialManager)
+        )
 
-        // 注册优质解灰音源（GD音乐台，支持全曲 320k 匹配）
-        self.unblockManager.register(ServerUnblockSource.gd(name: "GD音乐台"))
-
-        // 恢复保存的网易云 Cookie (从 Keychain 读取，支持从旧版 UserDefaults 自动平滑迁移)
         if let savedCookie = KeychainHelper.loadCookie(), !savedCookie.isEmpty {
+            cookieCacheLock.withLock { $0 = savedCookie }
             self.client.setCookie(savedCookie)
         } else if let legacyCookie = UserDefaults.standard.string(forKey: "netease_cookie"), !legacyCookie.isEmpty {
             KeychainHelper.saveCookie(legacyCookie)
             UserDefaults.standard.removeObject(forKey: "netease_cookie")
+            cookieCacheLock.withLock { $0 = legacyCookie }
             self.client.setCookie(legacyCookie)
         }
     }
 
-    // MARK: - Cache Invalidation
+    nonisolated func applyUnblockConfiguration(enabled: Bool, manager: UnblockManager) {
+        unblockLock.withLock { state in
+            state.enabled = enabled
+            state.manager = manager
+        }
+    }
+
+    nonisolated func currentUnblockConfiguration() -> (enabled: Bool, manager: UnblockManager) {
+        unblockLock.withLock { ($0.enabled, $0.manager) }
+    }
 
     func clearCache() async {
         await APICache.shared.clearAll()
+        await StreamingCacheManager.shared.clearAll()
     }
 
-    // MARK: - 内部解码工具
+    // MARK: - 通用缓存拉取与解码辅助
 
-    nonisolated func decodeResponse<T: Codable>(_ response: APIResponse, requireSuccessCode: Bool = true) throws -> T {
+    nonisolated func decodeResponse<T: Decodable>(_ response: APIResponse, requireSuccessCode: Bool = true) throws -> T {
         if requireSuccessCode, let code = response.body["code"] as? Int, code != 200 {
             throw APIError.serverError(statusCode: code)
         }
@@ -72,30 +91,57 @@ final class NetworkManager: @unchecked Sendable {
         }
     }
 
+    func cachedList<Response: Decodable & Sendable, Item: Codable & Sendable>(
+        _ key: String,
+        ttl: TimeInterval = 300,
+        forceRefresh: Bool = false,
+        request: @Sendable @escaping () async throws -> APIResponse,
+        extract: @Sendable @escaping (Response) -> [Item]
+    ) async throws -> [Item] {
+        try await APICache.shared.getOrFetch(
+            key,
+            ttl: ttl,
+            forceRefresh: forceRefresh,
+            shouldCache: { !$0.isEmpty }
+        ) {
+            let resp = try await request()
+            let decoded: Response = try self.decodeResponse(resp)
+            return extract(decoded)
+        }
+    }
+
+    func cachedValue<Response: Decodable & Sendable, Value: Codable & Sendable>(
+        _ key: String,
+        ttl: TimeInterval = 300,
+        forceRefresh: Bool = false,
+        shouldCache: (@Sendable (Value) -> Bool)? = nil,
+        request: @Sendable @escaping () async throws -> APIResponse,
+        extract: @Sendable @escaping (Response) -> Value
+    ) async throws -> Value {
+        try await APICache.shared.getOrFetch(
+            key,
+            ttl: ttl,
+            forceRefresh: forceRefresh,
+            shouldCache: shouldCache
+        ) {
+            let resp = try await request()
+            let decoded: Response = try self.decodeResponse(resp)
+            return extract(decoded)
+        }
+    }
+
     // MARK: - Error
 
     enum APIError: Error, LocalizedError {
-        case invalidURL
         case serverError(statusCode: Int)
-        case networkUnreachable
-        case timeout
         case decodingFailed(underlying: Error)
         case noData
 
         var errorDescription: String? {
             switch self {
-            case .invalidURL:
-                return "无效的网络地址"
-            case .serverError(let code):
-                return "服务器响应异常 (状态码: \(code))"
-            case .networkUnreachable:
-                return "网络连接失败，请检查您的网络连接"
-            case .timeout:
-                return "网络请求超时，请检查服务响应"
-            case .decodingFailed:
-                return "数据解析异常"
-            case .noData:
-                return "未获取到有效数据"
+            case .serverError(let code): return "服务器响应异常 (状态码: \(code))"
+            case .decodingFailed:        return "数据解析异常"
+            case .noData:                return "未获取到有效数据"
             }
         }
     }

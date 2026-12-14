@@ -23,10 +23,6 @@ nonisolated final class PerformanceMetricsManager: NSObject, MXMetricManagerSubs
         logger.info("MetricKit 性能监控管道注册成功 (macOS 15 原生度量基线活跃)")
     }
 
-    nonisolated func stopMonitoring() {
-        MXMetricManager.shared.remove(self)
-    }
-
     // MARK: - MXMetricManagerSubscriber
 
     nonisolated func didReceive(_ payloads: [MXMetricPayload]) {

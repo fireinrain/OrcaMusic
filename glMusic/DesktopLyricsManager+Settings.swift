@@ -2,14 +2,11 @@ import SwiftUI
 import AppKit
 
 extension DesktopLyricsManager {
-func toggleSettings() {
+    func toggleSettings() {
         if isShowingSettings {
             closeSettings()
         } else {
-            // 防抖：若刚刚因点击外部调色盘关闭，避免重复开启
-            if Date().timeIntervalSince(lastClosedTimestamp) < 0.25 {
-                return
-            }
+            guard Date().timeIntervalSince(lastClosedTimestamp) >= 0.25 else { return }
             isShowingSettings = true
         }
     }
@@ -20,15 +17,16 @@ func toggleSettings() {
     }
 
     func resetPositionAndSize() {
-        guard let panel = panel else { return }
-        let mainScreen = NSScreen.main ?? NSScreen.screens.first
-        let screenFrame = mainScreen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        guard let panel else { return }
+        let screenFrame = Self.mainScreenVisibleFrame
         let defaultWidth: CGFloat = 720
         let defaultHeight: CGFloat = 96
-        let originX = screenFrame.midX - (defaultWidth / 2)
-        let originY = screenFrame.minY + 40
-        let newFrame = NSRect(x: originX, y: originY, width: defaultWidth, height: defaultHeight)
-
+        let newFrame = NSRect(
+            x: screenFrame.midX - (defaultWidth / 2),
+            y: screenFrame.minY + 40,
+            width: defaultWidth,
+            height: defaultHeight
+        )
         panel.setFrame(newFrame, display: true, animate: true)
         self.windowWidth = defaultWidth
         self.windowHeight = defaultHeight
@@ -36,9 +34,7 @@ func toggleSettings() {
         self.backgroundStyle = .frosted
         self.backgroundOpacity = 0.35
         saveCurrentFrame()
-        if let sPanel = settingsPanel {
-            positionSettingsPanel(sPanel)
-        }
+        if let sPanel = settingsPanel { positionSettingsPanel(sPanel) }
     }
 
     func updateSettingsPanelVisibility() {
@@ -54,41 +50,27 @@ func toggleSettings() {
     func startOutsideClickMonitor() {
         stopOutsideClickMonitor()
 
-        // 监听点击外部应用、桌面或 Dock 区域
         outsideClickGlobalMonitor = NSEvent.addGlobalMonitorForEvents(
             matching: [.leftMouseDown, .rightMouseDown]
         ) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                guard let self = self, self.isShowingSettings, let sPanel = self.settingsPanel else { return }
-                let mouseLoc = NSEvent.mouseLocation
-                if !sPanel.frame.contains(mouseLoc) {
-                    self.closeSettings()
-                }
+            MainActor.assumeIsolated {
+                guard let self, self.isShowingSettings, let sPanel = self.settingsPanel else { return }
+                if !sPanel.frame.contains(NSEvent.mouseLocation) { self.closeSettings() }
             }
         }
 
-        // 监听点击本应用内其他窗口或面板
         outsideClickLocalMonitor = NSEvent.addLocalMonitorForEvents(
             matching: [.leftMouseDown, .rightMouseDown]
         ) { [weak self] event in
-            guard let self = self, self.isShowingSettings, let sPanel = self.settingsPanel else { return event }
-            let mouseLoc = NSEvent.mouseLocation
-            if !sPanel.frame.contains(mouseLoc) {
-                self.closeSettings()
-            }
+            guard let self, self.isShowingSettings, let sPanel = self.settingsPanel else { return event }
+            if !sPanel.frame.contains(NSEvent.mouseLocation) { self.closeSettings() }
             return event
         }
     }
 
     func stopOutsideClickMonitor() {
-        if let globalMonitor = outsideClickGlobalMonitor {
-            NSEvent.removeMonitor(globalMonitor)
-            outsideClickGlobalMonitor = nil
-        }
-        if let localMonitor = outsideClickLocalMonitor {
-            NSEvent.removeMonitor(localMonitor)
-            outsideClickLocalMonitor = nil
-        }
+        if let m = outsideClickGlobalMonitor { NSEvent.removeMonitor(m); outsideClickGlobalMonitor = nil }
+        if let m = outsideClickLocalMonitor { NSEvent.removeMonitor(m); outsideClickLocalMonitor = nil }
     }
 
     func showSettingsPanel() {
@@ -98,33 +80,20 @@ func toggleSettings() {
             return
         }
 
-        let width: CGFloat = 320
-        let height: CGFloat = 345
-        let panel = DesktopLyricsPanel(
-            contentRect: NSRect(x: 0, y: 0, width: width, height: height),
-            styleMask: [.borderless, .nonactivatingPanel],
-            backing: .buffered,
-            defer: false
-        )
-        panel.level = .floating + 1
-        panel.isOpaque = false
-        panel.backgroundColor = .clear
-        panel.hasShadow = true
-        panel.isMovableByWindowBackground = true
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        panel.hidesOnDeactivate = false
-
         let contentView = DesktopLyricsSettingsWindowView(manager: self) { [weak self] in
             self?.closeSettings()
         }
         .environment(ThemeManager.shared)
         .environment(LanguageManager.shared)
 
-        let hostingView = DesktopLyricsHostingView(rootView: contentView)
-        hostingView.frame = NSRect(x: 0, y: 0, width: width, height: height)
-        hostingView.autoresizingMask = [.width, .height]
-        hostingView.sizingOptions = []
-        panel.contentView = hostingView
+        let panel = Self.makeFloatingPanel(
+            rect: NSRect(x: 0, y: 0, width: 320, height: 345),
+            styleMask: [.borderless, .nonactivatingPanel],
+            level: .floating + 1,
+            hasShadow: true,
+            rootView: contentView
+        )
+        panel.hidesOnDeactivate = false
 
         self.settingsPanel = panel
         positionSettingsPanel(panel)
@@ -134,8 +103,7 @@ func toggleSettings() {
     func positionSettingsPanel(_ panel: NSPanel) {
         let width = panel.frame.width
         let height = panel.frame.height
-        let screen = NSScreen.main ?? NSScreen.screens.first
-        let sFrame = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let sFrame = Self.mainScreenVisibleFrame
 
         var posX = sFrame.midX - (width / 2)
         var posY = sFrame.midY - (height / 2)
@@ -143,23 +111,16 @@ func toggleSettings() {
         if let lyricsPanel = self.panel {
             let lFrame = lyricsPanel.frame
             posX = max(sFrame.minX + 16, min(sFrame.maxX - width - 16, lFrame.midX - (width / 2)))
-            // 优先置于桌面歌词上方，若上方屏幕空间不足则置于下方
-            if lFrame.maxY + height + 16 < sFrame.maxY {
-                posY = lFrame.maxY + 10
-            } else {
-                posY = max(sFrame.minY + 16, lFrame.minY - height - 10)
-            }
+            posY = (lFrame.maxY + height + 16 < sFrame.maxY)
+                ? lFrame.maxY + 10
+                : max(sFrame.minY + 16, lFrame.minY - height - 10)
         }
-
         panel.setFrameOrigin(NSPoint(x: posX, y: posY))
     }
 
     func updatePanelLockState() {
-        guard let panel = panel else { return }
+        guard let panel else { return }
         panel.ignoresMouseEvents = isLocked
-
-        if isLocked {
-            closeSettings()
-        }
+        if isLocked { closeSettings() }
     }
 }

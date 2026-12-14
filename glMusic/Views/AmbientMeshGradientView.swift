@@ -1,7 +1,7 @@
 import SwiftUI
 import AppKit
 
-// MARK: - NSViewRepresentable 桥接
+// MARK: - NSViewRepresentable 桥接 (Coordinator 记忆上次提取状态，避免播/停切态重复色彩采样)
 
 struct FluidAuraRepresentable: NSViewRepresentable {
     let artwork: NSImage?
@@ -9,21 +9,36 @@ struct FluidAuraRepresentable: NSViewRepresentable {
     let isPlaying: Bool
     let isFluidMotionEnabled: Bool
 
+    final class Coordinator {
+        var lastSongId: Int = -1
+        var lastArtworkID: ObjectIdentifier?
+        var cachedPalette: ArtworkColorPalette?
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
     func makeNSView(context: Context) -> FluidAuraNSView {
         let view = FluidAuraNSView()
-        let palette = ArtworkColorExtractor.shared.extractPalette(from: artwork, forSongId: songId)
-        view.update(
-            palette: palette,
-            songId: songId,
-            isPlaying: isPlaying,
-            isFluidMotionEnabled: isFluidMotionEnabled
-        )
+        sync(view, coordinator: context.coordinator)
         return view
     }
 
     func updateNSView(_ nsView: FluidAuraNSView, context: Context) {
-        let palette = ArtworkColorExtractor.shared.extractPalette(from: artwork, forSongId: songId)
-        nsView.update(
+        sync(nsView, coordinator: context.coordinator)
+    }
+
+    private func sync(_ view: FluidAuraNSView, coordinator: Coordinator) {
+        let artID = artwork.map(ObjectIdentifier.init)
+        let palette: ArtworkColorPalette
+        if coordinator.lastSongId == songId, coordinator.lastArtworkID == artID, let cached = coordinator.cachedPalette {
+            palette = cached
+        } else {
+            palette = ArtworkColorExtractor.shared.extractPalette(from: artwork, forSongId: songId)
+            coordinator.lastSongId = songId
+            coordinator.lastArtworkID = artID
+            coordinator.cachedPalette = palette
+        }
+        view.update(
             palette: palette,
             songId: songId,
             isPlaying: isPlaying,
@@ -31,8 +46,6 @@ struct FluidAuraRepresentable: NSViewRepresentable {
         )
     }
 }
-
-// MARK: - Apple Music 风格微光流体动态背景 (0.0% CPU 占用 + 通透生动绚丽)
 
 struct AmbientMeshGradientView: View {
     @Environment(PlayerManager.self) private var player
@@ -48,16 +61,9 @@ struct AmbientMeshGradientView: View {
                 isFluidMotionEnabled: LyricsStyleManager.shared.isFluidMotionEnabled
             )
 
-            // Apple Music 柔和光影暗角蒙版 (中间纯净透明无黑纱，保留 100% 鲜明光彩)
-            LinearGradient(
-                colors: [
-                    Color.black.opacity(0.30),
-                    Color.clear,
-                    Color.black.opacity(0.36)
-                ],
-                startPoint: .top,
-                endPoint: .bottom
-            )
+            // 极轻度均匀柔光遮罩保障白色歌词清晰度，不对四角与上下边缘做暗角压暗
+            Color.black.opacity(0.14)
+                .allowsHitTesting(false)
         }
         .ignoresSafeArea()
     }

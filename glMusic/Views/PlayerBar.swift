@@ -6,80 +6,38 @@
 //
 
 import SwiftUI
-import NeteaseCloudMusicAPI
 
 struct PlayerBar: View {
     @Binding var selection: String?
     @Environment(PlayerManager.self) private var player
     @Environment(ThemeManager.self) private var themeManager
-    @Environment(LanguageManager.self) private var languageManager
-    @State private var isHovering = false
-    @State private var lastVolume: Double = 0.5
 
     init(selection: Binding<String?>? = nil) {
         self._selection = selection ?? .constant(nil)
     }
 
     var body: some View {
-        if #available(macOS 26.0, *) {
-            HStack(spacing: 0) {
-                // MARK: - Left · Playback Controls
-                songInfoSection
-                    .fixedSize(horizontal: true, vertical: false)
+        HStack(spacing: 0) {
+            songInfoSection
+                .fixedSize(horizontal: true, vertical: false)
 
-                Spacer(minLength: 16)
+            Spacer(minLength: 16)
 
-                // MARK: - Center · Controls + Progress
-                controlsSection
-                    .frame(minWidth: 260, maxWidth: 520)
+            controlsSection
+                .frame(minWidth: 260, maxWidth: 520)
 
-                Spacer(minLength: 16)
+            Spacer(minLength: 16)
 
-                // MARK: - Right · Volume + Extras
-                extrasSection
-                    .fixedSize(horizontal: true, vertical: false)
-            }
-            .frame(height: 44)
-            .padding(.horizontal, 18)
-            .padding(.vertical, 5)
-            //        .background(.ultraThinMaterial, in: Capsule())
-            .overlay(Capsule().stroke(.white.opacity(0.15), lineWidth: 1))
-            .shadow(color: .black.opacity(0.2), radius: 16, y: 6)
-            .focusEffectDisabled()
-            .glassEffect(.clear, in: Capsule())
-        } else {
-            // Fallback on earlier versions
-            HStack(spacing: 0) {
-                // MARK: - Left · Playback Controls
-                songInfoSection
-                    .fixedSize(horizontal: true, vertical: false)
-
-                Spacer(minLength: 16)
-
-                // MARK: - Center · Controls + Progress
-                controlsSection
-                    .frame(minWidth: 260, maxWidth: 520)
-
-                Spacer(minLength: 16)
-
-                // MARK: - Right · Volume + Extras
-                extrasSection
-                    .fixedSize(horizontal: true, vertical: false)
-            }
-            .frame(height: 44)
-            .padding(.horizontal, 18)
-            .padding(.vertical, 5)
-                    .background(.ultraThinMaterial, in: Capsule())
-            .overlay(Capsule().stroke(.white.opacity(0.15), lineWidth: 1))
-            .shadow(color: .black.opacity(0.2), radius: 16, y: 6)
-            .focusEffectDisabled()
-//            .glassEffect(.regular, in: Capsule())
+            extrasSection
+                .fixedSize(horizontal: true, vertical: false)
         }
-
-
+        .frame(height: 44)
+        .padding(.horizontal, 18)
+        .padding(.vertical, 5)
+        .playerBarCapsuleStyle()
     }
 
-    // MARK: - Song Info (Left)
+    // MARK: - Playback Transport (Left)
 
     private var songInfoSection: some View {
         HStack(spacing: 12) {
@@ -133,7 +91,7 @@ struct PlayerBar: View {
         }
     }
 
-    // MARK: - Controls (Center)
+    // MARK: - Track Info + Progress (Center)
 
     private var controlsSection: some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -141,7 +99,7 @@ struct PlayerBar: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .frame(height: 33)
 
-            PlayerProgressSliderView()
+            PlaybackProgressView(interactiveHeight: 7, showTimeLabels: false)
                 .frame(height: 7)
         }
         .frame(height: 42)
@@ -150,26 +108,11 @@ struct PlayerBar: View {
     private var songHeaderView: some View {
         HStack(spacing: 8) {
             if let song = player.currentSong {
-                // Album art from API
-                Button {
+                PlayerBarCoverButton(song: song) {
                     withAnimation(.easeInOut(duration: 0.25)) {
                         player.isShowingLyrics.toggle()
                     }
-                } label: {
-                    SongCoverThumbnailView(song: song, size: 34)
-                        .frame(width: 34, height: 34)
-                        .clipShape(RoundedRectangle(cornerRadius: 6))
-                    .overlay(content: {
-                        if isHovering {
-                            Image(systemName: "arrow.down.left.and.arrow.up.right")
-                                .font(.system(size: 16))
-                                .foregroundStyle(.white)
-                                .shadow(radius: 2)
-                        }
-                    })
                 }
-                .onHover { isHovered in withAnimation(.easeInOut(duration: 0.15)) { isHovering = isHovered } }
-                .buttonStyle(.plain)
 
                 VStack(alignment: .leading, spacing: 1) {
                     Text(song.name)
@@ -189,14 +132,11 @@ struct PlayerBar: View {
                 .layoutPriority(1)
 
                 if player.isLoading {
-                    ProgressView()
-                        .controlSize(.small)
+                    ProgressView().controlSize(.small)
                 }
 
-                // MARK: - 发烧级音质与 Hi-Res 专属徽标 (Apple Music 风格)
                 AudioQualityBadgeView(compact: true)
 
-                // MARK: - 心动模式 / 无限漫游图标按键 (纯净矢量图标，点击开启/关闭)
                 Button {
                     withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) {
                         player.toggleInfiniteRoaming()
@@ -225,10 +165,8 @@ struct PlayerBar: View {
                 .buttonStyle(.plain)
                 .help((player.isLiked(song.id) ? "取消喜欢" : "喜欢这首歌").localized)
 
-                // 下载此歌曲
                 DownloadButton(song: song, iconSize: 15)
                     .frame(width: 18, height: 18)
-
             } else {
                 RoundedRectangle(cornerRadius: 6)
                     .fill(.quaternary)
@@ -239,11 +177,9 @@ struct PlayerBar: View {
                             .foregroundStyle(.tertiary)
                     )
 
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("未在播放".localized)
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                }
+                Text("未在播放".localized)
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(.secondary)
             }
         }
     }
@@ -251,58 +187,38 @@ struct PlayerBar: View {
     // MARK: - Extras (Right)
 
     private var extrasSection: some View {
-        @Bindable var player = player
+        @Bindable var boundPlayer = player
+        let desktopLyrics = DesktopLyricsManager.shared
 
         return HStack(spacing: 10) {
-//            Button {
-//                withAnimation(.easeInOut(duration: 0.25)) {
-//                    player.isShowingLyrics.toggle()
-//                }
-//            } label: {
-//                Image(systemName: player.isShowingLyrics ? "quote.bubble.fill" : "quote.bubble")
-//                    .font(.system(size: 13))
-//                    .foregroundStyle(player.isShowingLyrics ? .pink : .secondary)
-//            }
-//            .buttonStyle(.plain)
-//            .help("歌词")
-
-            // 桌面悬浮歌词开关与解锁
             Button {
-                if DesktopLyricsManager.shared.isShowing && DesktopLyricsManager.shared.isLocked {
-                    DesktopLyricsManager.shared.unlock()
+                if desktopLyrics.isShowing && desktopLyrics.isLocked {
+                    desktopLyrics.unlock()
                 } else {
-                    DesktopLyricsManager.shared.toggle()
+                    desktopLyrics.toggle()
                 }
             } label: {
-                Image(systemName: DesktopLyricsManager.shared.isShowing
-                      ? (DesktopLyricsManager.shared.isLocked ? "lock.fill" : "text.bubble.fill")
+                Image(systemName: desktopLyrics.isShowing
+                      ? (desktopLyrics.isLocked ? "lock.fill" : "text.bubble.fill")
                       : "text.bubble")
                     .font(.system(size: 16))
-                    .foregroundStyle(DesktopLyricsManager.shared.isShowing
-                                     ? (DesktopLyricsManager.shared.isLocked ? .orange : themeManager.accentColor)
+                    .foregroundStyle(desktopLyrics.isShowing
+                                     ? (desktopLyrics.isLocked ? .orange : themeManager.accentColor)
                                      : .secondary)
             }
             .buttonStyle(.plain)
-            .help(DesktopLyricsManager.shared.isLocked ? "桌面歌词已锁定，点击直接解锁 (⇧⌘L)".localized : "桌面悬浮歌词 (⇧⌘D)".localized)
+            .help(desktopLyrics.isLocked ? "桌面歌词已锁定，点击直接解锁 (⇧⌘L)".localized : "桌面悬浮歌词 (⇧⌘D)".localized)
             .contextMenu {
-                Button {
-                    DesktopLyricsManager.shared.toggle()
-                } label: {
-                    Label(DesktopLyricsManager.shared.isShowing ? "隐藏桌面歌词".localized : "显示桌面歌词".localized,
-                          systemImage: DesktopLyricsManager.shared.isShowing ? "eye.slash" : "eye")
+                Button { desktopLyrics.toggle() } label: {
+                    Label(desktopLyrics.isShowing ? "隐藏桌面歌词".localized : "显示桌面歌词".localized,
+                          systemImage: desktopLyrics.isShowing ? "eye.slash" : "eye")
                 }
-
-                Button {
-                    DesktopLyricsManager.shared.toggleSettings()
-                } label: {
+                Button { desktopLyrics.toggleSettings() } label: {
                     Label("桌面歌词外观设置".localized, systemImage: "paintpalette")
                 }
-
-                Button {
-                    DesktopLyricsManager.shared.toggleLock()
-                } label: {
-                    Label(DesktopLyricsManager.shared.isLocked ? "解锁桌面歌词".localized : "锁定桌面歌词".localized,
-                          systemImage: DesktopLyricsManager.shared.isLocked ? "lock.open" : "lock")
+                Button { desktopLyrics.toggleLock() } label: {
+                    Label(desktopLyrics.isLocked ? "解锁桌面歌词".localized : "锁定桌面歌词".localized,
+                          systemImage: desktopLyrics.isLocked ? "lock.open" : "lock")
                 }
             }
 
@@ -315,39 +231,13 @@ struct PlayerBar: View {
             }
             .buttonStyle(.plain)
             .help("待播清单与播放历史".localized)
-            .popover(isPresented: $player.isShowingQueue, arrowEdge: .top) {
+            .popover(isPresented: $boundPlayer.isShowingQueue, arrowEdge: .top) {
                 QueueView(selection: $selection)
             }
 
-            // 睡眠定时器
             SleepTimerMenuButton()
-
-            // 选择播放设备 (放到音量调整前面)
             AudioDevicePickerButton(style: .playerBar)
-
-            HStack(spacing: 8) {
-                Button {
-                    if player.volume > 0 {
-                        lastVolume = player.volume
-                        player.volume = 0
-                    } else {
-                        player.volume = lastVolume > 0 ? lastVolume : 0.5
-                    }
-                } label: {
-                    Image(systemName: volumeIcon)
-                        .font(.system(size: 18))
-                        .foregroundStyle(.secondary)
-                        .contentTransition(.symbolEffect(.replace.byLayer))
-                        .animation(.smooth(duration: 0.2), value: volumeIcon)
-                        .frame(width: 22, alignment: .leading)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help(player.volume == 0 ? "取消静音".localized : "静音".localized)
-
-                ProgressSlider(value: $player.volume, trackHeight: 3)
-                    .frame(width: 76)
-            }
+            VolumeControlView()
         }
     }
 
@@ -359,31 +249,46 @@ struct PlayerBar: View {
             selection = "artist_\(id)"
         }
     }
+}
 
-    private var volumeIcon: String {
-        if player.volume == 0    { return "speaker.slash.fill" }
-        if player.volume < 0.33  { return "speaker.wave.1.fill" }
-        if player.volume < 0.66  { return "speaker.wave.2.fill" }
-        return "speaker.wave.3.fill"
+private struct PlayerBarCoverButton: View {
+    let song: APISong
+    let action: () -> Void
+    @State private var isHovering = false
+
+    var body: some View {
+        Button(action: action) {
+            SongCoverThumbnailView(song: song, size: 34)
+                .overlay {
+                    if isHovering {
+                        Image(systemName: "arrow.down.left.and.arrow.up.right")
+                            .font(.system(size: 16))
+                            .foregroundStyle(.white)
+                            .shadow(radius: 2)
+                    }
+                }
+        }
+        .onHover { isHovered in withAnimation(.easeInOut(duration: 0.15)) { isHovering = isHovered } }
+        .buttonStyle(.plain)
     }
 }
 
-// MARK: - Isolated Progress Slider (防止频繁高刷新导致整栏视图重算)
-
-private struct PlayerProgressSliderView: View {
-    @Environment(PlayerManager.self) private var player
-
-    var body: some View {
-        @Bindable var player = player
-        ProgressSlider(
-            value: $player.sliderProgress,
-            trackHeight: 3,
-            interactiveHeight: 7,
-            commitsOnDragEnd: true,
-            onCommit: { fraction in
-                player.seek(byProgress: fraction)
-            }
-        )
+private extension View {
+    @ViewBuilder
+    func playerBarCapsuleStyle() -> some View {
+        if #available(macOS 26.0, *) {
+            self
+                .overlay(Capsule().stroke(.white.opacity(0.15), lineWidth: 1))
+                .shadow(color: .black.opacity(0.2), radius: 16, y: 6)
+                .focusEffectDisabled()
+                .glassEffect(.clear, in: Capsule())
+        } else {
+            self
+                .background(.ultraThinMaterial, in: Capsule())
+                .overlay(Capsule().stroke(.white.opacity(0.15), lineWidth: 1))
+                .shadow(color: .black.opacity(0.2), radius: 16, y: 6)
+                .focusEffectDisabled()
+        }
     }
 }
 

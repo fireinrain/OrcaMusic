@@ -10,7 +10,7 @@ struct LyricsScrollAreaView: View {
     @State private var userScrollResumeTask: Task<Void, Never>?
     @State private var initialScrollTask: Task<Void, Never>?
     @State private var songScrollTask: Task<Void, Never>?
-    @State private var lastScrollNotifyTime: TimeInterval = 0
+    @State private var scrollThrottle = ScrollThrottleState()
     @State private var scrollMonitor: Any?
 
     var body: some View {
@@ -182,8 +182,8 @@ struct LyricsScrollAreaView: View {
 
     private func notifyUserScrolled(proxy: ScrollViewProxy) {
         let now = CACurrentMediaTime()
-        guard now - lastScrollNotifyTime > 0.25 else { return }
-        lastScrollNotifyTime = now
+        guard now - scrollThrottle.lastNotifyTime > 0.25 else { return }
+        scrollThrottle.lastNotifyTime = now
 
         if !isUserScrolling {
             withAnimation(.easeInOut(duration: 0.2)) {
@@ -319,8 +319,8 @@ private struct ActiveKaraokeLyricLineView: View {
 
     var body: some View {
         let offsetSec = LyricsStyleManager.shared.lyricOffsetMs / 1000.0
-        let effectiveTime = max(0, player.currentTime - offsetSec)
-        let lineProgress = line.progress(at: effectiveTime)
+        let rawProgress = line.progress(at: max(0, player.currentTime - offsetSec))
+        let lineProgress = (rawProgress > 0 && rawProgress < 1) ? (rawProgress * 200).rounded() / 200 : rawProgress
         KaraokeLyricLineView(
             text: line.text,
             isActive: true,
@@ -332,6 +332,11 @@ private struct ActiveKaraokeLyricLineView: View {
     }
 }
 
+private final class ScrollThrottleState {
+    var lastNotifyTime: TimeInterval = 0
+}
+
+#if DEBUG
 #Preview("歌词布局测试") {
     let player = LyricsPreviewData.makePlayer()
 
@@ -341,3 +346,4 @@ private struct ActiveKaraokeLyricLineView: View {
         .environment(LanguageManager.shared)
         .frame(width: 1200, height: 760)
 }
+#endif

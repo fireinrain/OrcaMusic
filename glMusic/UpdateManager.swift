@@ -31,8 +31,10 @@ struct GitHubRelease: Codable, Identifiable {
         case assets
     }
 
+    private static let versionTrimChars = CharacterSet(charactersIn: "vV")
+
     var versionString: String {
-        tagName.trimmingCharacters(in: CharacterSet(charactersIn: "vV"))
+        tagName.trimmingCharacters(in: Self.versionTrimChars)
     }
 
     var zipAsset: GitHubAsset? {
@@ -87,11 +89,17 @@ final class UpdateManager {
     // 手动检查时若已是最新版本弹出的提示
     var showUpToDateAlert: Bool = false
 
-    private let repoOwner = "golove"
-    private let repoName = "glMusic"
-    private var downloadSession: URLSession?
-    private var downloadTask: URLSessionDownloadTask?
-    private var downloadDelegate: UpdateDownloadDelegate?
+    @ObservationIgnored private let repoOwner = "golove"
+    @ObservationIgnored private let repoName = "glMusic"
+    @ObservationIgnored private var downloadSession: URLSession?
+    @ObservationIgnored private var downloadTask: URLSessionDownloadTask?
+    @ObservationIgnored private var downloadDelegate: UpdateDownloadDelegate?
+    @ObservationIgnored private static let byteFormatter: ByteCountFormatter = {
+        let formatter = ByteCountFormatter()
+        formatter.allowedUnits = [.useMB, .useKB]
+        formatter.countStyle = .file
+        return formatter
+    }()
 
     var currentVersion: String {
         Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.0.0"
@@ -344,10 +352,7 @@ final class UpdateManager {
     }
 
     private func formatBytes(_ bytes: Int64) -> String {
-        let formatter = ByteCountFormatter()
-        formatter.allowedUnits = [.useMB, .useKB]
-        formatter.countStyle = .file
-        return formatter.string(fromByteCount: bytes)
+        Self.byteFormatter.string(fromByteCount: bytes)
     }
 
     /// 比较两个语义化版本号，若 v1 > v2 则返回 true

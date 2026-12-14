@@ -9,10 +9,10 @@ import AppKit
 import SwiftUI
 
 enum DesktopLyricsBackgroundStyle: String, CaseIterable, Identifiable, Codable {
-    case frosted = "frosted"         // 磨砂毛玻璃 (经典)
-    case transparent = "transparent" // 完全透明 (极简纯净，仅保留文字阴影)
-    case dark = "dark"               // 深邃高对比 (纯黑)
-    case light = "light"             // 纯净亮白 (浅色)
+    case frosted = "frosted"
+    case transparent = "transparent"
+    case dark = "dark"
+    case light = "light"
 
     var id: String { rawValue }
 
@@ -26,28 +26,11 @@ enum DesktopLyricsBackgroundStyle: String, CaseIterable, Identifiable, Codable {
     }
 }
 
-// MARK: - Safe Non-Loop Panel & HostingView
-// 彻底阻断 AppKit Auto Layout 约束更新循环 (彻底消除 Update Constraints in Window pass 崩溃)
-
 final class DesktopLyricsPanel: NSPanel {
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
+    override func updateConstraintsIfNeeded() {}
 
-    // DesktopLyricsPanel 完全使用 frame-based 绝对布局及 autoresizingMask。
-    // 该窗口不依赖且不需要 AppKit 级别的 Auto Layout 约束求解。
-    // 重写 updateConstraintsIfNeeded 为空操作，彻底阻断 AppKit 内部
-    // "Update Constraints in Window pass" 超过视图数量引发的 NSGenericException 崩溃。
-    override func updateConstraintsIfNeeded() {
-        // No-op: 阻断窗口级 Auto Layout 约束循环
-    }
-
-    override func layoutIfNeeded() {
-        super.layoutIfNeeded()
-    }
-
-    // 保障 isMovableByWindowBackground 在 nonactivatingPanel + canBecomeKey=false 下正常工作：
-    // macOS 部分版本中，当 NSPanel 无法成为 key window 时，系统不会将 mouseDown 转发给
-    // 窗口移动引擎。显式重写 mouseDown 并调用 performDrag 确保拖拽始终可用。
     override func mouseDown(with event: NSEvent) {
         if isMovableByWindowBackground && !ignoresMouseEvents {
             performDrag(with: event)
@@ -61,17 +44,10 @@ final class DesktopLyricsHostingView<Content: View>: NSHostingView<Content> {
     private var isUpdating = false
 
     override var intrinsicContentSize: NSSize {
-        // 纯基于窗口 frame 的布局，不向 AppKit 汇报固有尺寸，避免引发父级窗口约束重排
-        return NSSize(width: NSView.noIntrinsicMetric, height: NSView.noIntrinsicMetric)
+        NSSize(width: NSView.noIntrinsicMetric, height: NSView.noIntrinsicMetric)
     }
-
-    override func invalidateIntrinsicContentSize() {
-        // 彻底阻断向 NSWindow 传播尺寸失效事件
-    }
-
-    override func updateConstraints() {
-        // Frame-based; 不向 AppKit 注入或更新任何 Auto Layout 约束
-    }
+    override func invalidateIntrinsicContentSize() {}
+    override func updateConstraints() {}
 
     override func layout() {
         guard !isUpdating else { return }
@@ -80,16 +56,10 @@ final class DesktopLyricsHostingView<Content: View>: NSHostingView<Content> {
         isUpdating = false
     }
 
-    // NSHostingView 默认会将 mouseDown 转发给 SwiftUI 手势系统，可能导致 panel 的
-    // isMovableByWindowBackground 拖拽被 SwiftUI 吞掉。在 SwiftUI 层不需要处理
-    // mouseDown（按钮已用 .buttonStyle(.plain) 处理点击）时，优先让 panel 处理拖拽。
     override func mouseDown(with event: NSEvent) {
         if let panel = window as? DesktopLyricsPanel,
            panel.isMovableByWindowBackground && !panel.ignoresMouseEvents {
-            // 检查点击位置是否在按钮或交互控件上
-            let locationInView = convert(event.locationInWindow, from: nil)
-            let hitView = hitTest(locationInView)
-            // 如果点击到了 NSHostingView 自身或非交互子视图，转发给 panel 处理拖拽
+            let hitView = hitTest(convert(event.locationInWindow, from: nil))
             if hitView === self || hitView == nil {
                 panel.performDrag(with: event)
                 return
@@ -106,16 +76,16 @@ final class DesktopLyricsManager {
 
     var isShowing: Bool = false {
         didSet {
+            guard isInitialized else { return }
             UserDefaults.standard.set(isShowing, forKey: "desktop_lyrics_enabled")
             updatePanelVisibility()
-            Task { @MainActor in
-                PlayerManager.shared?.updateTimeObserverFrequencyIfNeeded()
-            }
+            PlayerManager.shared?.updateTimeObserverFrequencyIfNeeded()
         }
     }
 
     var isLocked: Bool = false {
         didSet {
+            guard isInitialized else { return }
             UserDefaults.standard.set(isLocked, forKey: "desktop_lyrics_locked")
             updatePanelLockState()
         }
@@ -123,211 +93,192 @@ final class DesktopLyricsManager {
 
     var fontSize: CGFloat = 22.0 {
         didSet {
+            guard isInitialized else { return }
             UserDefaults.standard.set(fontSize, forKey: "desktop_lyrics_font_size")
         }
     }
 
     var showTranslation: Bool = true {
         didSet {
+            guard isInitialized else { return }
             UserDefaults.standard.set(showTranslation, forKey: "desktop_lyrics_show_translation")
         }
     }
 
     var backgroundStyle: DesktopLyricsBackgroundStyle = .frosted {
         didSet {
+            guard isInitialized else { return }
             UserDefaults.standard.set(backgroundStyle.rawValue, forKey: "desktop_lyrics_bg_style")
         }
     }
 
     var backgroundOpacity: Double = 0.35 {
         didSet {
+            guard isInitialized else { return }
             UserDefaults.standard.set(backgroundOpacity, forKey: "desktop_lyrics_bg_opacity")
         }
     }
 
     var windowWidth: CGFloat = 720 {
         didSet {
+            guard isInitialized else { return }
             UserDefaults.standard.set(Double(windowWidth), forKey: "desktop_lyrics_width")
         }
     }
 
     var windowHeight: CGFloat = 96 {
         didSet {
+            guard isInitialized else { return }
             UserDefaults.standard.set(Double(windowHeight), forKey: "desktop_lyrics_height")
         }
     }
 
     var isShowingSettings: Bool = false {
-        didSet {
-            updateSettingsPanelVisibility()
-        }
+        didSet { updateSettingsPanelVisibility() }
     }
 
-    var panel: NSPanel?
-    var settingsPanel: NSPanel?
-    var outsideClickGlobalMonitor: Any?
-    var outsideClickLocalMonitor: Any?
-    var lastClosedTimestamp: Date = .distantPast
+    @ObservationIgnored var panel: NSPanel?
+    @ObservationIgnored var settingsPanel: NSPanel?
+    @ObservationIgnored var outsideClickGlobalMonitor: Any?
+    @ObservationIgnored var outsideClickLocalMonitor: Any?
+    @ObservationIgnored var lastClosedTimestamp: Date = .distantPast
+    @ObservationIgnored private var isInitialized = false
+    @ObservationIgnored private var saveFrameDebounceTimer: Timer?
+    @ObservationIgnored private nonisolated(unsafe) var moveObserverToken: NSObjectProtocol?
 
     private init() {
-        self.isShowing = UserDefaults.standard.bool(forKey: "desktop_lyrics_enabled")
-        self.isLocked = UserDefaults.standard.bool(forKey: "desktop_lyrics_locked")
+        let defaults = UserDefaults.standard
+        self.isShowing = defaults.bool(forKey: "desktop_lyrics_enabled")
+        self.isLocked = defaults.bool(forKey: "desktop_lyrics_locked")
 
-        let savedSize = UserDefaults.standard.double(forKey: "desktop_lyrics_font_size")
-        if savedSize >= 14 && savedSize <= 40 {
-            self.fontSize = CGFloat(savedSize)
+        let savedSize = defaults.double(forKey: "desktop_lyrics_font_size")
+        if savedSize >= 14 && savedSize <= 40 { self.fontSize = CGFloat(savedSize) }
+
+        if defaults.object(forKey: "desktop_lyrics_show_translation") != nil {
+            self.showTranslation = defaults.bool(forKey: "desktop_lyrics_show_translation")
         }
 
-        if UserDefaults.standard.object(forKey: "desktop_lyrics_show_translation") != nil {
-            self.showTranslation = UserDefaults.standard.bool(forKey: "desktop_lyrics_show_translation")
-        }
-
-        if let savedBg = UserDefaults.standard.string(forKey: "desktop_lyrics_bg_style"),
+        if let savedBg = defaults.string(forKey: "desktop_lyrics_bg_style"),
            let style = DesktopLyricsBackgroundStyle(rawValue: savedBg) {
             self.backgroundStyle = style
         }
 
-        let savedOpacity = UserDefaults.standard.double(forKey: "desktop_lyrics_bg_opacity")
-        if savedOpacity > 0 || UserDefaults.standard.object(forKey: "desktop_lyrics_bg_opacity") != nil {
+        let savedOpacity = defaults.double(forKey: "desktop_lyrics_bg_opacity")
+        if savedOpacity > 0 || defaults.object(forKey: "desktop_lyrics_bg_opacity") != nil {
             self.backgroundOpacity = max(0.0, min(1.0, savedOpacity))
         }
 
-        let savedW = UserDefaults.standard.double(forKey: "desktop_lyrics_width")
-        if savedW >= 480 && savedW <= 1300 {
-            self.windowWidth = CGFloat(savedW)
-        }
+        let savedW = defaults.double(forKey: "desktop_lyrics_width")
+        if savedW >= 450 && savedW <= 1400 { self.windowWidth = CGFloat(savedW) }
 
-        let savedH = UserDefaults.standard.double(forKey: "desktop_lyrics_height")
-        if savedH >= 70 && savedH <= 180 {
-            self.windowHeight = CGFloat(savedH)
+        let savedH = defaults.double(forKey: "desktop_lyrics_height")
+        if savedH >= 70 && savedH <= 200 { self.windowHeight = CGFloat(savedH) }
+        self.isInitialized = true
+    }
+
+    deinit {
+        if let token = moveObserverToken {
+            NotificationCenter.default.removeObserver(token)
         }
     }
 
+    static var mainScreenVisibleFrame: NSRect {
+        (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+    }
+
+    static func makeFloatingPanel<Content: View>(
+        rect: NSRect,
+        styleMask: NSWindow.StyleMask,
+        level: NSWindow.Level,
+        hasShadow: Bool,
+        rootView: Content
+    ) -> DesktopLyricsPanel {
+        let newPanel = DesktopLyricsPanel(contentRect: rect, styleMask: styleMask, backing: .buffered, defer: false)
+        newPanel.level = level
+        newPanel.isOpaque = false
+        newPanel.backgroundColor = .clear
+        newPanel.hasShadow = hasShadow
+        newPanel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        newPanel.isMovableByWindowBackground = true
+
+        let hostingView = DesktopLyricsHostingView(rootView: rootView)
+        hostingView.frame = NSRect(origin: .zero, size: rect.size)
+        hostingView.autoresizingMask = [.width, .height]
+        hostingView.sizingOptions = []
+        newPanel.contentView = hostingView
+        return newPanel
+    }
+
     func setup(playerManager: PlayerManager, themeManager: ThemeManager) {
-        if panel != nil { return }
+        guard panel == nil else { return }
 
-        let initialWidth = windowWidth
-        let initialHeight = windowHeight
-        let mainScreen = NSScreen.main ?? NSScreen.screens.first
-        let screenFrame = mainScreen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-
-        var defaultOriginX = screenFrame.midX - (initialWidth / 2)
-        var defaultOriginY = screenFrame.minY + 40
-
-        // 恢复之前持久化的窗口位置
+        let screenFrame = Self.mainScreenVisibleFrame
+        var originX = screenFrame.midX - (windowWidth / 2)
+        var originY = screenFrame.minY + 40
         if let savedFrameStr = UserDefaults.standard.string(forKey: "desktop_lyrics_frame") {
             let savedRect = NSRectFromString(savedFrameStr)
             if savedRect.width > 100 && savedRect.height > 50 {
-                defaultOriginX = savedRect.origin.x
-                defaultOriginY = savedRect.origin.y
+                originX = savedRect.origin.x
+                originY = savedRect.origin.y
             }
         }
-
-        let panelRect = NSRect(x: defaultOriginX, y: defaultOriginY, width: initialWidth, height: initialHeight)
-
-        let newPanel = DesktopLyricsPanel(
-            contentRect: panelRect,
-            styleMask: [.borderless, .resizable, .nonactivatingPanel],
-            backing: .buffered,
-            defer: false
-        )
-
-        newPanel.level = .floating
-        newPanel.isOpaque = false
-        newPanel.backgroundColor = .clear
-        newPanel.hasShadow = false
-        newPanel.minSize = NSSize(width: 400, height: 60)
-        newPanel.maxSize = NSSize(width: 1400, height: 240)
-        newPanel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        newPanel.isMovableByWindowBackground = true // 开启系统级无缝平滑拖动
-        newPanel.ignoresMouseEvents = isLocked
 
         let rootView = DesktopLyricsView(manager: self)
             .environment(playerManager)
             .environment(themeManager)
             .environment(LanguageManager.shared)
 
-        let hostingView = DesktopLyricsHostingView(rootView: rootView)
-        hostingView.frame = NSRect(x: 0, y: 0, width: initialWidth, height: initialHeight)
-        hostingView.autoresizingMask = [.width, .height]
-        // 核心关键：禁止 NSHostingView 向 NSPanel 施加约束，彻底根治崩溃循环
-        hostingView.sizingOptions = []
-        newPanel.contentView = hostingView
+        let newPanel = Self.makeFloatingPanel(
+            rect: NSRect(x: originX, y: originY, width: windowWidth, height: windowHeight),
+            styleMask: [.borderless, .resizable, .nonactivatingPanel],
+            level: .floating,
+            hasShadow: false,
+            rootView: rootView
+        )
+        newPanel.minSize = NSSize(width: 450, height: 70)
+        newPanel.maxSize = NSSize(width: 1400, height: 200)
+        newPanel.ignoresMouseEvents = isLocked
 
-        // 监听系统级窗口移动并保存坐标 (防抖 0.5s，彻底消除拖拽时高频写磁盘卡顿)
-        NotificationCenter.default.addObserver(
+        moveObserverToken = NotificationCenter.default.addObserver(
             forName: NSWindow.didMoveNotification,
             object: newPanel,
             queue: .main
         ) { [weak self] _ in
-            MainActor.assumeIsolated {
-                self?.debouncedSaveFrame()
-            }
+            MainActor.assumeIsolated { self?.debouncedSaveFrame() }
         }
 
         self.panel = newPanel
-
-        if isShowing {
-            newPanel.orderFront(nil)
-        }
+        if isShowing { newPanel.orderFront(nil) }
     }
 
     // MARK: - Actions
 
-    func toggle() {
-        isShowing.toggle()
-    }
+    func toggle() { isShowing.toggle() }
+    func lock() { isLocked = true }
+    func unlock() { isLocked = false }
+    func toggleLock() { isLocked.toggle() }
+    func increaseFontSize() { fontSize = min(36.0, fontSize + 2.0) }
+    func decreaseFontSize() { fontSize = max(16.0, fontSize - 2.0) }
 
-    func lock() {
-        isLocked = true
-    }
-
-    func unlock() {
-        isLocked = false
-    }
-
-    func toggleLock() {
-        isLocked.toggle()
-    }
-
-    func increaseFontSize() {
-        fontSize = min(36.0, fontSize + 2.0)
-    }
-
-    func decreaseFontSize() {
-        fontSize = max(16.0, fontSize - 2.0)
-    }
-
-    /// 实时调整面板物理尺寸 (仅在鼠标拖拽中调用，不触发 @Observable 视图重绘与磁盘 I/O，杜绝 AutoLayout 约束循环死锁)
     func liveResizePanel(newWidth: CGFloat, newHeight: CGFloat) {
-        guard let panel = panel, !isLocked else { return }
+        guard let panel, !isLocked else { return }
         let clampedW = max(450, min(1400, newWidth))
         let clampedH = max(70, min(200, newHeight))
-
         var frame = panel.frame
-        let deltaH = clampedH - frame.height
-        frame.size.width = clampedW
-        frame.size.height = clampedH
-        frame.origin.y -= deltaH // 调整高度时保持顶部边缘稳定
-
+        frame.origin.y -= (clampedH - frame.height)
+        frame.size = CGSize(width: clampedW, height: clampedH)
         panel.setFrame(frame, display: true, animate: false)
     }
 
-    /// 拖拽尺寸调整完成，落地状态与写入持久化
     func finishResize() {
-        guard let panel = panel else { return }
+        guard let panel else { return }
         self.windowWidth = panel.frame.width
         self.windowHeight = panel.frame.height
         saveCurrentFrame()
     }
 
-    func resizePanel(newWidth: CGFloat, newHeight: CGFloat) {
-        liveResizePanel(newWidth: newWidth, newHeight: newHeight)
-        finishResize()
-    }
-
     func setWidth(_ width: CGFloat) {
-        guard let panel = panel else { return }
+        guard let panel else { return }
         let clampedW = max(450, min(1400, width))
         var frame = panel.frame
         frame.size.width = clampedW
@@ -336,24 +287,20 @@ final class DesktopLyricsManager {
         saveCurrentFrame()
     }
 
-    private var saveFrameDebounceTimer: Timer?
-
     func debouncedSaveFrame() {
         saveFrameDebounceTimer?.invalidate()
         saveFrameDebounceTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: false) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                self?.saveCurrentFrame()
-            }
+            MainActor.assumeIsolated { self?.saveCurrentFrame() }
         }
     }
 
     func saveCurrentFrame() {
-        guard let panel = panel else { return }
+        guard let panel else { return }
         UserDefaults.standard.set(NSStringFromRect(panel.frame), forKey: "desktop_lyrics_frame")
     }
 
     private func updatePanelVisibility() {
-        guard let panel = panel else { return }
+        guard let panel else { return }
         if isShowing {
             panel.orderFront(nil)
         } else {

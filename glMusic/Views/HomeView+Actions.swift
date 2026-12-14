@@ -158,113 +158,74 @@ extension HomeView {
     }
 
     func playPlaylist(_ playlist: APIPlaylist) {
-        Task {
-            do {
-                let songs = try await NetworkManager.shared.playlistTracks(id: playlist.id, limit: 50)
-                if !songs.isEmpty {
-                    await MainActor.run {
-                        player.playAll(songs)
-                    }
-                }
-            } catch {
-                AppLogger.ui.error("加载歌单失败: \(error.localizedDescription, privacy: .public)")
-            }
-        }
+        Task { await player.loadAndPlayPlaylist(id: playlist.id) }
     }
 
     // MARK: - Banner Click Handling
 
-    func handleBannerClick(_ banner: APIBanner) {
-        if handleTargetTypeBanner(banner) { return }
-        if let urlStr = banner.url, !urlStr.isEmpty, handleBannerURL(urlStr) { return }
-        handleFallbackBanner(banner)
+    private enum BannerTarget {
+        case song(Int), album(Int), playlist(Int), artist(Int)
     }
 
-    private func handleTargetTypeBanner(_ banner: APIBanner) -> Bool {
-        guard let targetType = banner.targetType, let targetId = banner.targetId, targetId > 0 else {
-            return false
+    func handleBannerClick(_ banner: APIBanner) {
+        if let target = resolveBannerTarget(banner) {
+            openBannerTarget(target)
+        } else if let urlStr = banner.url, urlStr.hasPrefix("http"), let webURL = URL(string: urlStr) {
+            NSWorkspace.shared.open(webURL)
+        } else {
+            AppLogger.ui.debug("未处理的 Banner: targetType=\(banner.targetType ?? -1), targetId=\(banner.targetId ?? -1)")
         }
+    }
 
-        switch targetType {
-        case 1:
+    private func resolveBannerTarget(_ banner: APIBanner) -> BannerTarget? {
+        if let targetType = banner.targetType, let id = banner.targetId, id > 0 {
+            switch targetType {
+            case 1:    return .song(id)
+            case 10:   return .album(id)
+            case 1000: return .playlist(id)
+            case 100:  return .artist(id)
+            default:   break
+            }
+        }
+        if let urlStr = banner.url, urlStr.hasPrefix("orpheus://") {
+            let parts = urlStr.dropFirst("orpheus://".count).split(separator: "/")
+            if parts.count >= 2, let id = Int(parts[1]) {
+                switch parts[0] {
+                case "song":     return .song(id)
+                case "album":    return .album(id)
+                case "playlist": return .playlist(id)
+                case "artist":   return .artist(id)
+                default:         break
+                }
+            }
+        }
+        if let id = banner.targetId, id > 0 {
+            let title = banner.typeTitle ?? ""
+            if title.contains("歌单") { return .playlist(id) }
+            if title.contains("歌") || title.contains("单曲") { return .song(id) }
+            if title.contains("碟") || title.contains("专辑") { return .album(id) }
+        }
+        return nil
+    }
+
+    private func openBannerTarget(_ target: BannerTarget) {
+        switch target {
+        case .song(let id):
             Task {
                 do {
-                    let songs = try await NetworkManager.shared.songDetail(ids: [targetId])
-                    if let song = songs.first {
-                        await MainActor.run { player.play(song) }
+                    if let song = try await NetworkManager.shared.songDetail(ids: [id]).first {
+                        player.play(song)
                     }
                 } catch {
                     AppLogger.ui.error("加载 Banner 单曲失败: \(error.localizedDescription, privacy: .public)")
                 }
             }
-            return true
-        case 10:
-            withAnimation(.easeInOut(duration: 0.22)) { selection = "album_\(targetId)" }
-            return true
-        case 1000:
-            withAnimation(.easeInOut(duration: 0.22)) { selection = "playlist_\(targetId)" }
-            return true
-        case 100:
-            withAnimation(.easeInOut(duration: 0.22)) { selection = "artist_\(targetId)" }
-            return true
-        default:
-            return false
-        }
-    }
-
-    private func handleBannerURL(_ urlStr: String) -> Bool {
-        if urlStr.hasPrefix("http://") || urlStr.hasPrefix("https://") {
-            if let webURL = URL(string: urlStr) {
-                NSWorkspace.shared.open(webURL)
-            }
-            return true
-        }
-
-        if urlStr.hasPrefix("orpheus://") {
-            let stripped = urlStr.replacingOccurrences(of: "orpheus://", with: "")
-            let parts = stripped.split(separator: "/")
-            if parts.count >= 2, let targetId = Int(parts[1]) {
-                let type = String(parts[0])
-                switch type {
-                case "song":
-                    Task {
-                        if let song = (try? await NetworkManager.shared.songDetail(ids: [targetId]))?.first {
-                            await MainActor.run { player.play(song) }
-                        }
-                    }
-                    return true
-                case "album":
-                    withAnimation(.easeInOut(duration: 0.22)) { selection = "album_\(targetId)" }
-                    return true
-                case "playlist":
-                    withAnimation(.easeInOut(duration: 0.22)) { selection = "playlist_\(targetId)" }
-                    return true
-                case "artist":
-                    withAnimation(.easeInOut(duration: 0.22)) { selection = "artist_\(targetId)" }
-                    return true
-                default:
-                    break
-                }
-            }
-        }
-        return false
-    }
-
-    private func handleFallbackBanner(_ banner: APIBanner) {
-        guard let targetId = banner.targetId, targetId > 0 else { return }
-        let title = banner.typeTitle ?? ""
-        if title.contains("歌") || title.contains("单曲") {
-            Task {
-                if let song = (try? await NetworkManager.shared.songDetail(ids: [targetId]))?.first {
-                    await MainActor.run { player.play(song) }
-                }
-            }
-        } else if title.contains("碟") || title.contains("专辑") {
-            withAnimation(.easeInOut(duration: 0.22)) { selection = "album_\(targetId)" }
-        } else if title.contains("歌单") {
-            withAnimation(.easeInOut(duration: 0.22)) { selection = "playlist_\(targetId)" }
-        } else {
-            AppLogger.ui.debug("未处理的 Banner: targetType=\(banner.targetType ?? -1), targetId=\(targetId), title=\(title, privacy: .private)")
+        case .album(let id):
+            withAnimation(.easeInOut(duration: 0.22)) { selection = "album_\(id)" }
+        case .playlist(let id):
+            withAnimation(.easeInOut(duration: 0.22)) { selection = "playlist_\(id)" }
+        case .artist(let id):
+            withAnimation(.easeInOut(duration: 0.22)) { selection = "artist_\(id)" }
         }
     }
 }

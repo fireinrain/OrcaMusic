@@ -14,18 +14,18 @@ import os
 // MARK: - Update Manager Installer Extension
 
 extension UpdateManager {
-    // MARK: - Public Process & Relaunch
-
     nonisolated func processAndRelaunch(
         downloadedFile: URL,
         isZip: Bool,
         expectedSHA256: String? = nil
     ) async {
-        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(
-            "glMusic_update_\(UUID().uuidString)"
-        )
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("glMusic_update_\(UUID().uuidString)")
+        var launchedRelaunch = false
         defer {
             try? FileManager.default.removeItem(at: downloadedFile)
+            if !launchedRelaunch {
+                try? FileManager.default.removeItem(at: tempDir)
+            }
         }
 
         do {
@@ -36,16 +36,12 @@ extension UpdateManager {
                 }
             }
 
-            try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
             let extractDir = tempDir.appendingPathComponent("extracted")
             try FileManager.default.createDirectory(at: extractDir, withIntermediateDirectories: true)
 
-            let extractedAppURL = try await extractPackage(
-                downloadedFile: downloadedFile,
-                isZip: isZip,
-                tempDir: tempDir,
-                extractDir: extractDir
-            )
+            let extractedAppURL = isZip
+                ? try extractZip(downloadedFile: downloadedFile, extractDir: extractDir)
+                : try extractDmg(downloadedFile: downloadedFile, tempDir: tempDir, extractDir: extractDir)
 
             guard let newApp = extractedAppURL, isValidAppBundle(at: newApp) else {
                 await updateStatusError("安装包内未找到有效的 glMusic.app".localized)
@@ -63,6 +59,7 @@ extension UpdateManager {
             }
 
             try launchRelaunchScript(newApp: newApp, targetAppURL: targetAppURL, tempDir: tempDir)
+            launchedRelaunch = true
         } catch {
             await updateStatusError("安装更新失败: \(error.localizedDescription)")
         }
@@ -80,36 +77,31 @@ extension UpdateManager {
             return true
         }) {}
 
-        let digest = hasher.finalize()
-        let actualHex = digest.map { String(format: "%02x", $0) }.joined()
-        return actualHex == expectedHex.lowercased()
+        return FastHash.sha256Hex(of: hasher.finalize()) == expectedHex.lowercased()
     }
 
-    // MARK: - Extraction Helpers
+    // MARK: - Process Runner & Extraction
 
-    private nonisolated func extractPackage(
-        downloadedFile: URL,
-        isZip: Bool,
-        tempDir: URL,
-        extractDir: URL
-    ) async throws -> URL? {
-        if isZip {
-            return try extractZip(downloadedFile: downloadedFile, extractDir: extractDir)
-        } else {
-            return try extractDmg(downloadedFile: downloadedFile, tempDir: tempDir, extractDir: extractDir)
-        }
+    private nonisolated static func runProcess(
+        _ path: String,
+        arguments: [String],
+        captureStdErr: Bool = false
+    ) throws -> (status: Int32, stderr: String) {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: path)
+        process.arguments = arguments
+        let errPipe = captureStdErr ? Pipe() : nil
+        if let errPipe { process.standardError = errPipe }
+        try process.run()
+        process.waitUntilExit()
+        let errText = errPipe.flatMap { String(data: $0.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) } ?? ""
+        return (process.terminationStatus, errText)
     }
 
     private nonisolated func extractZip(downloadedFile: URL, extractDir: URL) throws -> URL? {
-        let ditto = Process()
-        ditto.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
-        ditto.arguments = ["-x", "-k", downloadedFile.path, extractDir.path]
-        try ditto.run()
-        ditto.waitUntilExit()
-        guard ditto.terminationStatus == 0 else {
-            throw NSError(domain: "UpdateManager", code: -2, userInfo: [
-                NSLocalizedDescriptionKey: "解压 ZIP 安装包失败"
-            ])
+        let (status, _) = try Self.runProcess("/usr/bin/ditto", arguments: ["-x", "-k", downloadedFile.path, extractDir.path])
+        guard status == 0 else {
+            throw NSError(domain: "UpdateManager", code: -2, userInfo: [NSLocalizedDescriptionKey: "解压 ZIP 安装包失败"])
         }
         return findAppBundle(in: extractDir)
     }
@@ -118,56 +110,30 @@ extension UpdateManager {
         let mountDir = tempDir.appendingPathComponent("mount")
         try FileManager.default.createDirectory(at: mountDir, withIntermediateDirectories: true)
 
-        let hdiutil = Process()
-        hdiutil.executableURL = URL(fileURLWithPath: "/usr/bin/hdiutil")
-        hdiutil.arguments = [
-            "attach", downloadedFile.path, "-nobrowse", "-mountpoint", mountDir.path
-        ]
-        try hdiutil.run()
-        hdiutil.waitUntilExit()
-        guard hdiutil.terminationStatus == 0 else {
-            throw NSError(domain: "UpdateManager", code: -3, userInfo: [
-                NSLocalizedDescriptionKey: "挂载 DMG 安装镜像失败"
-            ])
+        let (mountStatus, _) = try Self.runProcess(
+            "/usr/bin/hdiutil",
+            arguments: ["attach", downloadedFile.path, "-nobrowse", "-mountpoint", mountDir.path]
+        )
+        guard mountStatus == 0 else {
+            throw NSError(domain: "UpdateManager", code: -3, userInfo: [NSLocalizedDescriptionKey: "挂载 DMG 安装镜像失败"])
         }
-        defer { detachDmg(mountDir: mountDir) }
-
-        var extractedAppURL: URL?
-        if let appCandidate = findAppBundle(in: mountDir) {
-            let copiedApp = extractDir.appendingPathComponent("glMusic.app")
-            let ditto = Process()
-            ditto.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
-            ditto.arguments = [appCandidate.path, copiedApp.path]
-            try ditto.run()
-            ditto.waitUntilExit()
-            if ditto.terminationStatus == 0 {
-                extractedAppURL = findAppBundle(in: extractDir)
-            }
+        defer {
+            _ = try? Self.runProcess("/usr/bin/hdiutil", arguments: ["detach", mountDir.path, "-force"])
         }
 
-        return extractedAppURL
-    }
-
-    private nonisolated func detachDmg(mountDir: URL) {
-        let detach = Process()
-        detach.executableURL = URL(fileURLWithPath: "/usr/bin/hdiutil")
-        detach.arguments = ["detach", mountDir.path, "-force"]
-        do {
-            try detach.run()
-            detach.waitUntilExit()
-        } catch {
-            AppLogger.updater.warning("卸载临时 DMG 失败: \(error.localizedDescription, privacy: .public)")
-        }
+        guard let appCandidate = findAppBundle(in: mountDir) else { return nil }
+        let copiedApp = extractDir.appendingPathComponent("glMusic.app")
+        let (copyStatus, _) = try Self.runProcess("/usr/bin/ditto", arguments: [appCandidate.path, copiedApp.path])
+        return copyStatus == 0 ? copiedApp : nil
     }
 
     // MARK: - Validation & Target Helpers
 
     private nonisolated func determineTargetAppURL() -> URL {
-        var targetAppURL = Bundle.main.bundleURL
-        if targetAppURL.path.contains("DerivedData") {
-            targetAppURL = URL(fileURLWithPath: "/Applications/glMusic.app")
-        }
-        return targetAppURL
+        let bundleURL = Bundle.main.bundleURL
+        return bundleURL.path.contains("DerivedData")
+            ? URL(fileURLWithPath: "/Applications/glMusic.app")
+            : bundleURL
     }
 
     private nonisolated func updateStatusError(_ message: String) async {
@@ -177,18 +143,13 @@ extension UpdateManager {
         }
     }
 
-    // MARK: - Bundle Inspection
-
     nonisolated func findAppBundle(in directory: URL) -> URL? {
-        let directCandidate = directory.appendingPathComponent("glMusic.app")
-        if isValidAppBundle(at: directCandidate) {
-            return directCandidate
-        }
+        let direct = directory.appendingPathComponent("glMusic.app")
+        if isValidAppBundle(at: direct) { return direct }
 
-        if let contents = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) {
-            for item in contents where item.pathExtension == "app" && isValidAppBundle(at: item) {
-                return item
-            }
+        if let contents = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil),
+           let top = contents.first(where: { $0.pathExtension == "app" && isValidAppBundle(at: $0) }) {
+            return top
         }
 
         if let enumerator = FileManager.default.enumerator(
@@ -196,31 +157,22 @@ extension UpdateManager {
             includingPropertiesForKeys: [.isDirectoryKey],
             options: [.skipsHiddenFiles]
         ) {
-            for case let fileURL as URL in enumerator where fileURL.pathExtension == "app" {
-                if isValidAppBundle(at: fileURL) {
-                    return fileURL
-                }
+            for case let fileURL as URL in enumerator where fileURL.pathExtension == "app" && isValidAppBundle(at: fileURL) {
+                return fileURL
             }
         }
         return nil
     }
 
     nonisolated func isValidAppBundle(at url: URL) -> Bool {
-        let infoPlist = url.appendingPathComponent("Contents/Info.plist")
-        let macosDir = url.appendingPathComponent("Contents/MacOS")
-        return FileManager.default.fileExists(atPath: infoPlist.path) &&
-               FileManager.default.fileExists(atPath: macosDir.path)
+        FileManager.default.fileExists(atPath: url.appendingPathComponent("Contents/Info.plist").path) &&
+        FileManager.default.fileExists(atPath: url.appendingPathComponent("Contents/MacOS").path)
     }
 
     nonisolated func verifyBundleIntegrity(at url: URL) -> Bool {
-        guard isValidAppBundle(at: url) else { return false }
-
-        let plistURL = url.appendingPathComponent("Contents/Info.plist")
-        guard let plistData = try? Data(contentsOf: plistURL),
-              let plist = try? PropertyListSerialization.propertyList(
-                  from: plistData,
-                  format: nil
-              ) as? [String: Any],
+        guard isValidAppBundle(at: url),
+              let plistData = try? Data(contentsOf: url.appendingPathComponent("Contents/Info.plist")),
+              let plist = try? PropertyListSerialization.propertyList(from: plistData, format: nil) as? [String: Any],
               let bundleId = plist["CFBundleIdentifier"] as? String else {
             return false
         }
@@ -230,12 +182,11 @@ extension UpdateManager {
             return false
         }
 
-        guard let shortVersion = plist["CFBundleShortVersionString"] as? String,
-              !shortVersion.isEmpty else {
+        guard let shortVersion = plist["CFBundleShortVersionString"] as? String, !shortVersion.isEmpty,
+              let executableName = plist["CFBundleExecutable"] as? String else {
             return false
         }
 
-        guard let executableName = plist["CFBundleExecutable"] as? String else { return false }
         let execURL = url.appendingPathComponent("Contents/MacOS/\(executableName)")
         guard FileManager.default.isExecutableFile(atPath: execURL.path) else {
             AppLogger.updater.error("升级包主可执行文件缺失或无执行权限: \(execURL.path, privacy: .private)")
@@ -246,57 +197,35 @@ extension UpdateManager {
     }
 
     private nonisolated func verifyCodeSignature(at url: URL) -> Bool {
-        let codesign = Process()
-        let pipe = Pipe()
-        codesign.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")
-        codesign.arguments = ["--verify", "--deep", "--strict", url.path]
-        codesign.standardError = pipe
-        do {
-            try codesign.run()
-            codesign.waitUntilExit()
-        } catch {
-            return false
-        }
+        guard let (status, errOutput) = try? Self.runProcess(
+            "/usr/bin/codesign",
+            arguments: ["--verify", "--deep", "--strict", url.path],
+            captureStdErr: true
+        ) else { return false }
 
-        guard codesign.terminationStatus == 0 else {
-            let errOutput = String(
-                data: pipe.fileHandleForReading.readDataToEndOfFile(),
-                encoding: .utf8
-            ) ?? ""
+        guard status == 0 else {
             AppLogger.updater.error("升级包代码签名校验失败: \(errOutput, privacy: .private)")
             return false
         }
 
-        // 若当前已安装版本带有官方 Apple 开发者 Team ID，则强制要求升级包具有相同 Team ID，防止签名降级替换
         if let currentTeamId = Self.signingTeamIdentifier(for: Bundle.main.bundleURL) {
             guard let incomingTeamId = Self.signingTeamIdentifier(for: url),
                   incomingTeamId == currentTeamId else {
                 return false
             }
         }
-
         return true
     }
 
     private nonisolated static func signingTeamIdentifier(for bundleURL: URL) -> String? {
         var staticCode: SecStaticCode?
         guard SecStaticCodeCreateWithPath(bundleURL as CFURL, [], &staticCode) == errSecSuccess,
-              let code = staticCode else {
-            return nil
-        }
+              let code = staticCode else { return nil }
         var signingInfo: CFDictionary?
-        guard SecCodeCopySigningInformation(
-            code,
-            SecCSFlags(rawValue: kSecCSSigningInformation),
-            &signingInfo
-        ) == errSecSuccess,
-              let info = signingInfo as? [String: Any] else {
-            return nil
-        }
+        guard SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSSigningInformation), &signingInfo) == errSecSuccess,
+              let info = signingInfo as? [String: Any] else { return nil }
         return info[kSecCodeInfoTeamIdentifier as String] as? String
     }
-
-    // MARK: - Script Generation & Relaunch
 
     private nonisolated func launchRelaunchScript(newApp: URL, targetAppURL: URL, tempDir: URL) throws {
         let scriptContent = """
@@ -308,12 +237,9 @@ extension UpdateManager {
         BACKUP_APP="${TARGET_APP}.glmusic_backup"
 
         for idx in {1..40}; do
-            if ! kill -0 "$TARGET_PID" 2>/dev/null; then
-                break
-            fi
+            if ! kill -0 "$TARGET_PID" 2>/dev/null; then break; fi
             sleep 0.2
         done
-
         if kill -0 "$TARGET_PID" 2>/dev/null; then
             kill -9 "$TARGET_PID" 2>/dev/null || true
             sleep 0.3
@@ -321,9 +247,7 @@ extension UpdateManager {
 
         xattr -dr com.apple.quarantine "$NEW_APP" 2>/dev/null || true
         rm -rf "$BACKUP_APP" 2>/dev/null || true
-        if [ -d "$TARGET_APP" ]; then
-            mv "$TARGET_APP" "$BACKUP_APP" 2>/dev/null
-        fi
+        [ -d "$TARGET_APP" ] && mv "$TARGET_APP" "$BACKUP_APP" 2>/dev/null
 
         if /usr/bin/ditto "$NEW_APP" "$TARGET_APP" 2>/dev/null; then
             rm -rf "$BACKUP_APP" 2>/dev/null || true
@@ -336,7 +260,6 @@ extension UpdateManager {
             fi
             open -n "$TARGET_APP" 2>/dev/null || open "$TARGET_APP"
         fi
-
         rm -rf "$TEMP_DIR" 2>/dev/null || true
         """
 
@@ -356,9 +279,8 @@ extension UpdateManager {
         try relaunchProcess.run()
 
         Task { @MainActor in
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-                NSApp.terminate(nil)
-            }
+            try? await Task.sleep(for: .milliseconds(300))
+            NSApp.terminate(nil)
         }
     }
 }

@@ -11,8 +11,7 @@ import MediaToolbox
 import Accelerate
 import os
 
-/// 实时音频采样缓冲区：显式标记为 `nonisolated`，由 `OSAllocatedUnfairLock` 保护，
-/// 保证 CoreAudio 实时渲染线程与 `@MainActor` FFT 分析管线完全解耦且满足 Swift 6 严格并发。
+/// 实时音频采样环形缓冲区：nonisolated + OSAllocatedUnfairLock（RT 线程非阻塞 tryLock + 零 memmove 环形写入 + vDSP SIMD 下混）
 nonisolated final class AudioTapBuffer: Sendable {
     struct TapFormat: Sendable {
         var sampleRate: Double = 44100.0
@@ -23,8 +22,10 @@ nonisolated final class AudioTapBuffer: Sendable {
     }
 
     private struct State: @unchecked Sendable {
-        var samples: [Float]
+        var ring: [Float]
+        var writeIndex: Int = 0
         var hasNewSamples: Bool = false
+        var isEnabled: Bool = true
         var activeTapID: UUID?
         var currentTapFormat = TapFormat()
         var tapFormats: [UUID: TapFormat] = [:]
@@ -36,19 +37,25 @@ nonisolated final class AudioTapBuffer: Sendable {
     init(fftSize: Int) {
         self.fftSize = fftSize
         self.state = OSAllocatedUnfairLock(
-            initialState: State(samples: [Float](repeating: 0, count: fftSize))
+            initialState: State(ring: [Float](repeating: 0, count: fftSize))
         )
     }
 
+    func setEnabled(_ enabled: Bool) {
+        state.withLock { st in
+            st.isEnabled = enabled
+            if !enabled {
+                st.hasNewSamples = false
+            }
+        }
+    }
+
     func handlePrepare(format: AudioStreamBasicDescription, tapID: UUID) {
-        let isFloat = (format.mFormatFlags & AudioFormatFlags(kAudioFormatFlagIsFloat)) != 0
-        let isNonInterleaved = (format.mFormatFlags & AudioFormatFlags(kAudioFormatFlagIsNonInterleaved)) != 0
-        let sampleRate = format.mSampleRate > 0 ? format.mSampleRate : 44100.0
         let parsed = TapFormat(
-            sampleRate: sampleRate,
+            sampleRate: format.mSampleRate > 0 ? format.mSampleRate : 44100.0,
             channels: max(1, format.mChannelsPerFrame),
-            isFloat: isFloat,
-            isNonInterleaved: isNonInterleaved,
+            isFloat: (format.mFormatFlags & AudioFormatFlags(kAudioFormatFlagIsFloat)) != 0,
+            isNonInterleaved: (format.mFormatFlags & AudioFormatFlags(kAudioFormatFlagIsNonInterleaved)) != 0,
             bitsPerChannel: format.mBitsPerChannel
         )
         state.withLock { st in
@@ -81,8 +88,16 @@ nonisolated final class AudioTapBuffer: Sendable {
             return state.withLock { st in
                 guard st.hasNewSamples else { return nil }
                 let targetPtr = UnsafeMutablePointer<Float>(bitPattern: rawDestAddress)!
-                st.samples.withUnsafeBufferPointer { src in
-                    targetPtr.update(from: src.baseAddress!, count: fftSize)
+                let head = st.writeIndex
+                let tailCount = fftSize - head
+                st.ring.withUnsafeBufferPointer { src in
+                    let srcBase = src.baseAddress!
+                    if tailCount > 0 {
+                        targetPtr.update(from: srcBase.advanced(by: head), count: tailCount)
+                    }
+                    if head > 0 {
+                        targetPtr.advanced(by: tailCount).update(from: srcBase, count: head)
+                    }
                 }
                 st.hasNewSamples = false
                 return st.currentTapFormat.sampleRate
@@ -93,7 +108,8 @@ nonisolated final class AudioTapBuffer: Sendable {
     func resetSamples() {
         state.withLock { st in
             st.hasNewSamples = false
-            st.samples.withUnsafeMutableBufferPointer { buf in
+            st.writeIndex = 0
+            st.ring.withUnsafeMutableBufferPointer { buf in
                 buf.baseAddress?.initialize(repeating: 0, count: buf.count)
             }
         }
@@ -107,8 +123,9 @@ nonisolated final class AudioTapBuffer: Sendable {
         guard numberFrames > 0 else { return }
         let bufferAddress = UInt(bitPattern: bufferListPointer)
 
-        state.withLock { st in
-            guard st.activeTapID == tapID else { return }
+        // CoreAudio 实时渲染线程使用非阻塞锁，绝不因主线程读取而产生优先级反转或爆音
+        _ = state.withLockIfAvailable { st in
+            guard st.isEnabled, st.activeTapID == tapID else { return }
 
             let fmt = st.currentTapFormat
             let resolvedListPointer = UnsafeMutablePointer<AudioBufferList>(bitPattern: bufferAddress)!
@@ -122,8 +139,7 @@ nonisolated final class AudioTapBuffer: Sendable {
 
             let secondData: UnsafeMutableRawPointer?
             if fmt.isNonInterleaved && buffers.count > 1, let ch1Data = buffers[1].mData {
-                let maxFramesInSecondBuffer = Int(buffers[1].mDataByteSize) / bytesPerSample
-                count = min(count, maxFramesInSecondBuffer)
+                count = min(count, Int(buffers[1].mDataByteSize) / bytesPerSample)
                 secondData = ch1Data
             } else {
                 secondData = nil
@@ -133,66 +149,104 @@ nonisolated final class AudioTapBuffer: Sendable {
 
             let writeCount = min(count, fftSize)
             let sourceOffset = count - writeCount
-            let destinationOffset: Int
-            if writeCount < fftSize {
-                let keepCount = fftSize - writeCount
-                st.samples.withUnsafeMutableBufferPointer { dest in
-                    let ptr = dest.baseAddress!
-                    memmove(ptr, ptr.advanced(by: writeCount), keepCount * MemoryLayout<Float>.stride)
-                }
-                destinationOffset = keepCount
-            } else {
-                destinationOffset = 0
-            }
+            let startWriteIdx = (writeCount == fftSize) ? 0 : st.writeIndex
 
-            let didWrite = st.samples.withUnsafeMutableBufferPointer { dest -> Bool in
-                let dPtr = dest.baseAddress!.advanced(by: destinationOffset)
+            let didWrite = st.ring.withUnsafeMutableBufferPointer { dest -> Bool in
+                let ringBase = dest.baseAddress!
+                let firstChunk = min(writeCount, fftSize - startWriteIdx)
+                let secondChunk = writeCount - firstChunk
 
                 if fmt.isFloat && fmt.bitsPerChannel == 32 {
-                    Self.writeNormalizedSamples(
-                        as: Float.self,
-                        firstData: firstData,
-                        secondData: secondData,
-                        sourceOffset: sourceOffset,
-                        channelsPerBuffer: channelsPerBuffer,
-                        isNonInterleaved: fmt.isNonInterleaved,
-                        channels: Int(fmt.channels),
-                        count: writeCount,
-                        to: dPtr
-                    ) { $0.isFinite ? $0 : 0 }
+                    Self.writeFloat32Chunk(
+                        firstData: firstData, secondData: secondData,
+                        sourceOffset: sourceOffset, channelsPerBuffer: channelsPerBuffer,
+                        isNonInterleaved: fmt.isNonInterleaved, channels: Int(fmt.channels),
+                        count: firstChunk, to: ringBase.advanced(by: startWriteIdx)
+                    )
+                    if secondChunk > 0 {
+                        Self.writeFloat32Chunk(
+                            firstData: firstData, secondData: secondData,
+                            sourceOffset: sourceOffset + firstChunk, channelsPerBuffer: channelsPerBuffer,
+                            isNonInterleaved: fmt.isNonInterleaved, channels: Int(fmt.channels),
+                            count: secondChunk, to: ringBase
+                        )
+                    }
                     return true
                 } else if !fmt.isFloat && fmt.bitsPerChannel == 16 {
+                    let norm: (Int16) -> Float = { Float($0) * (1.0 / 32768.0) }
                     Self.writeNormalizedSamples(
-                        as: Int16.self,
-                        firstData: firstData,
-                        secondData: secondData,
-                        sourceOffset: sourceOffset,
-                        channelsPerBuffer: channelsPerBuffer,
-                        isNonInterleaved: fmt.isNonInterleaved,
-                        channels: Int(fmt.channels),
-                        count: writeCount,
-                        to: dPtr
-                    ) { Float($0) / 32768.0 }
+                        as: Int16.self, firstData: firstData, secondData: secondData,
+                        sourceOffset: sourceOffset, channelsPerBuffer: channelsPerBuffer,
+                        isNonInterleaved: fmt.isNonInterleaved, channels: Int(fmt.channels),
+                        count: firstChunk, to: ringBase.advanced(by: startWriteIdx), normalize: norm
+                    )
+                    if secondChunk > 0 {
+                        Self.writeNormalizedSamples(
+                            as: Int16.self, firstData: firstData, secondData: secondData,
+                            sourceOffset: sourceOffset + firstChunk, channelsPerBuffer: channelsPerBuffer,
+                            isNonInterleaved: fmt.isNonInterleaved, channels: Int(fmt.channels),
+                            count: secondChunk, to: ringBase, normalize: norm
+                        )
+                    }
                     return true
                 } else if !fmt.isFloat && fmt.bitsPerChannel == 32 {
-                    let scale: Float = 1.0 / 2147483648.0
+                    let norm: (Int32) -> Float = { Float($0) * (1.0 / 2147483648.0) }
                     Self.writeNormalizedSamples(
-                        as: Int32.self,
-                        firstData: firstData,
-                        secondData: secondData,
-                        sourceOffset: sourceOffset,
-                        channelsPerBuffer: channelsPerBuffer,
-                        isNonInterleaved: fmt.isNonInterleaved,
-                        channels: Int(fmt.channels),
-                        count: writeCount,
-                        to: dPtr
-                    ) { Float($0) * scale }
+                        as: Int32.self, firstData: firstData, secondData: secondData,
+                        sourceOffset: sourceOffset, channelsPerBuffer: channelsPerBuffer,
+                        isNonInterleaved: fmt.isNonInterleaved, channels: Int(fmt.channels),
+                        count: firstChunk, to: ringBase.advanced(by: startWriteIdx), normalize: norm
+                    )
+                    if secondChunk > 0 {
+                        Self.writeNormalizedSamples(
+                            as: Int32.self, firstData: firstData, secondData: secondData,
+                            sourceOffset: sourceOffset + firstChunk, channelsPerBuffer: channelsPerBuffer,
+                            isNonInterleaved: fmt.isNonInterleaved, channels: Int(fmt.channels),
+                            count: secondChunk, to: ringBase, normalize: norm
+                        )
+                    }
                     return true
                 }
                 return false
             }
+
             if didWrite {
+                st.writeIndex = (startWriteIdx + writeCount) % fftSize
                 st.hasNewSamples = true
+            }
+        }
+    }
+
+    /// 32-bit Float SIMD 快速写入通道（vDSP 立体声平均 / memcpy + 向量化 NaN/Inf 守卫）
+    @inline(__always)
+    private static func writeFloat32Chunk(
+        firstData: UnsafeMutableRawPointer,
+        secondData: UnsafeMutableRawPointer?,
+        sourceOffset: Int,
+        channelsPerBuffer: Int,
+        isNonInterleaved: Bool,
+        channels: Int,
+        count: Int,
+        to destination: UnsafeMutablePointer<Float>
+    ) {
+        let ch0 = firstData.assumingMemoryBound(to: Float.self).advanced(by: sourceOffset * channelsPerBuffer)
+        if let secondData {
+            let ch1 = secondData.assumingMemoryBound(to: Float.self).advanced(by: sourceOffset)
+            var half: Float = 0.5
+            vDSP_vasm(ch0, 1, ch1, 1, &half, destination, 1, vDSP_Length(count))
+        } else if !isNonInterleaved && channels >= 2 {
+            var half: Float = 0.5
+            vDSP_vasm(ch0, vDSP_Stride(channels), ch0.advanced(by: 1), vDSP_Stride(channels), &half, destination, 1, vDSP_Length(count))
+        } else {
+            destination.update(from: ch0, count: count)
+        }
+
+        // 用一次 SIMD 平方和快速检测整块是否存在 NaN/Inf，仅异常时才标量清零
+        var sumSq: Float = 0
+        vDSP_svesq(destination, 1, &sumSq, vDSP_Length(count))
+        if !sumSq.isFinite {
+            for idx in 0..<count where !destination[idx].isFinite {
+                destination[idx] = 0
             }
         }
     }
@@ -209,52 +263,82 @@ nonisolated final class AudioTapBuffer: Sendable {
         to destination: UnsafeMutablePointer<Float>,
         normalize: (Sample) -> Float
     ) {
-        let channel0 = firstData.assumingMemoryBound(to: type).advanced(by: sourceOffset * channelsPerBuffer)
+        let ch0 = firstData.assumingMemoryBound(to: type).advanced(by: sourceOffset * channelsPerBuffer)
         if let secondData {
-            let channel1 = secondData.assumingMemoryBound(to: type).advanced(by: sourceOffset)
+            let ch1 = secondData.assumingMemoryBound(to: type).advanced(by: sourceOffset)
             for idx in 0..<count {
-                destination[idx] = (normalize(channel0[idx]) + normalize(channel1[idx])) * 0.5
+                destination[idx] = (normalize(ch0[idx]) + normalize(ch1[idx])) * 0.5
             }
         } else if !isNonInterleaved && channels >= 2 {
             for idx in 0..<count {
-                destination[idx] = (normalize(channel0[idx * channels]) + normalize(channel0[idx * channels + 1])) * 0.5
+                destination[idx] = (normalize(ch0[idx * channels]) + normalize(ch0[idx * channels + 1])) * 0.5
             }
         } else {
             for idx in 0..<count {
-                destination[idx] = normalize(channel0[idx])
+                destination[idx] = normalize(ch0[idx])
             }
         }
     }
 }
 
+/// 单个频段的自适应增益、背景均值追踪与物理攻防衰减状态器
+struct SpectrumBandTracker {
+    let multiplier: Float
+    let minThreshold: Float
+    let power: Float
+    let attackRate: Float
+    let decayRate: Float
+
+    var peak: Float = 0.20
+    var avg: Float = 0.0
+    var smoothed: Float = 0.0
+
+    mutating func initialize(raw: Float) {
+        avg = raw
+        peak = max(raw * 1.5, 0.20)
+    }
+
+    mutating func update(raw: Float) -> CGFloat {
+        peak = max(peak * 0.993, raw, 0.20)
+        avg = avg * 0.88 + raw * 0.12
+        let target = AudioSpectrumManager.calculateBeatImpulse(
+            raw: raw, avg: avg, peak: peak,
+            multiplier: multiplier, minThreshold: minThreshold, power: power
+        )
+        smoothed = target > smoothed
+            ? (smoothed + (target - smoothed) * attackRate)
+            : max(0, smoothed * decayRate - 0.04)
+        if smoothed < 0.05 { smoothed = 0 }
+        return CGFloat(smoothed)
+    }
+
+    mutating func decay() -> CGFloat {
+        smoothed = max(0, smoothed * decayRate - 0.04)
+        if smoothed < 0.05 { smoothed = 0 }
+        return CGFloat(smoothed)
+    }
+
+    mutating func reset() {
+        smoothed = 0
+        avg = 0
+        peak = 0.20
+    }
+}
+
 /// 实时音频三频段（低音、中音、高音）频谱分析引擎
-/// 基于 MTAudioProcessingTap 挂载到 AVPlayerItem 音频管线，零延迟截取 PCM 数据，
-/// 并通过 Apple Accelerate (vDSP FFT) 毫秒级提取 Bass / Mid / Treble 能量与物理弹簧打击回弹。
 @MainActor
 final class AudioSpectrumManager {
     static let shared = AudioSpectrumManager()
 
-    /// 经过物理平滑后的三频归一化高度 (0.0 ~ 1.0)
-    /// - bass: 低音（底鼓、808贝斯、重低音，20Hz ~ 250Hz）
-    /// - mid: 中音（人声歌唱、钢琴、主旋律吉他，250Hz ~ 3500Hz）
-    /// - treble: 高音（踩镲、镲片、空气感高频，3500Hz ~ 16000Hz）
     var currentLevels: (bass: CGFloat, mid: CGFloat, treble: CGFloat) = (0, 0, 0)
-
-    /// 当前是否有真实音频信号输入（若音轨未就绪或缓冲静音，则为 false，平滑回退至基准动效）
     var isAudioActive: Bool = false
-
-    // MARK: - Lock-Protected Nonisolated Audio Tap Buffer
 
     let tapBuffer = AudioTapBuffer(fftSize: 1024)
 
-    // MARK: - FFT & Accelerate Setup
-
-    let log2n = 10 // 1024 points (~21.3ms @ 48kHz)
+    let log2n = 10
     let fftSize = 1024
     nonisolated(unsafe) let fftSetup: FFTSetup
     var hannWindow: [Float]
-
-    // MARK: - Reusable FFT Buffers (杜绝 30 FPS 渲染循环中的频繁堆内存分配)
 
     var localSamplesBuffer: [Float]
     var windowedBuffer: [Float]
@@ -262,22 +346,21 @@ final class AudioSpectrumManager {
     var imagpBuffer: [Float]
     var magsBuffer: [Float]
 
-    // MARK: - AGC & Beat Detection (自动增益与动态瞬态重拍检测)
+    // MARK: - Cached SampleRate Bin Ranges
 
-    var peakBass: Float = 0.20
-    var peakMid: Float = 0.20
-    var peakTreble: Float = 0.20
+    var cachedSampleRate: Double = 0
+    var cachedBins: (bStart: Int, bCount: Int, mStart: Int, mCount: Int, tStart: Int, tCount: Int) = (1, 1, 2, 1, 3, 1)
 
-    var avgBass: Float = 0.0
-    var avgMid: Float = 0.0
-    var avgTreble: Float = 0.0
+    // MARK: - Three-Band Trackers (Bass / Mid / Treble)
+
+    var bassTracker = SpectrumBandTracker(multiplier: 1.35, minThreshold: 0.16, power: 1.8, attackRate: 0.90, decayRate: 0.68)
+    var midTracker = SpectrumBandTracker(multiplier: 1.30, minThreshold: 0.15, power: 1.8, attackRate: 0.85, decayRate: 0.70)
+    var trebleTracker = SpectrumBandTracker(multiplier: 1.35, minThreshold: 0.16, power: 1.9, attackRate: 0.90, decayRate: 0.68)
     var isBandTrackerInitialized: Bool = false
 
-    // MARK: - Physics State (Attack / Decay 弹簧回弹物理模型)
-
-    var smoothedBass: Float = 0
-    var smoothedMid: Float = 0
-    var smoothedTreble: Float = 0
+    var peakBass: Float { bassTracker.peak }
+    var peakMid: Float { midTracker.peak }
+    var peakTreble: Float { trebleTracker.peak }
 
     // MARK: - Tap Lifecycle
 
@@ -286,7 +369,6 @@ final class AudioSpectrumManager {
     private nonisolated final class TapContext: Sendable {
         let tapBuffer: AudioTapBuffer
         let id: UUID
-
         init(tapBuffer: AudioTapBuffer, id: UUID) {
             self.tapBuffer = tapBuffer
             self.id = id
@@ -310,8 +392,6 @@ final class AudioSpectrumManager {
         vDSP_destroy_fftsetup(fftSetup)
     }
 
-    // MARK: - MTAudioProcessingTap Setup
-
     private func makeAudioTap(id: UUID) -> MTAudioProcessingTap? {
         let context = TapContext(tapBuffer: tapBuffer, id: id)
         let clientPtr = UnsafeMutableRawPointer(Unmanaged.passRetained(context).toOpaque())
@@ -322,32 +402,22 @@ final class AudioSpectrumManager {
                 tapStorageOut.pointee = clientInfo
             },
             finalize: { tap in
-                let storage = MTAudioProcessingTapGetStorage(tap)
-                Unmanaged<TapContext>.fromOpaque(storage).release()
+                Unmanaged<TapContext>.fromOpaque(MTAudioProcessingTapGetStorage(tap)).release()
             },
             prepare: { tap, _, processingFormat in
-                let storage = MTAudioProcessingTapGetStorage(tap)
-                let context = Unmanaged<TapContext>.fromOpaque(storage).takeUnretainedValue()
+                let context = Unmanaged<TapContext>.fromOpaque(MTAudioProcessingTapGetStorage(tap)).takeUnretainedValue()
                 context.tapBuffer.handlePrepare(format: processingFormat.pointee, tapID: context.id)
             },
             unprepare: { tap in
-                let storage = MTAudioProcessingTapGetStorage(tap)
-                let context = Unmanaged<TapContext>.fromOpaque(storage).takeUnretainedValue()
+                let context = Unmanaged<TapContext>.fromOpaque(MTAudioProcessingTapGetStorage(tap)).takeUnretainedValue()
                 context.tapBuffer.handleUnprepare(tapID: context.id)
             },
             process: { tap, numberFrames, _, bufferListInOut, numberFramesOut, flagsOut in
                 let status = MTAudioProcessingTapGetSourceAudio(
-                    tap,
-                    numberFrames,
-                    bufferListInOut,
-                    flagsOut,
-                    nil,
-                    numberFramesOut
+                    tap, numberFrames, bufferListInOut, flagsOut, nil, numberFramesOut
                 )
                 guard status == noErr else { return }
-
-                let storage = MTAudioProcessingTapGetStorage(tap)
-                let context = Unmanaged<TapContext>.fromOpaque(storage).takeUnretainedValue()
+                let context = Unmanaged<TapContext>.fromOpaque(MTAudioProcessingTapGetStorage(tap)).takeUnretainedValue()
                 context.tapBuffer.ingestPCM(
                     bufferListPointer: bufferListInOut,
                     numberFrames: numberFrames,
@@ -371,22 +441,24 @@ final class AudioSpectrumManager {
         return tap
     }
 
-    private func registerTap(_ tapID: UUID, for item: AVPlayerItem, activateImmediately: Bool) {
-        itemTapIDs.setObject(tapID as NSUUID, forKey: item)
-        if activateImmediately {
-            tapBuffer.setActiveTapID(tapID)
-        }
-    }
-
-    /// 将音频探针挂载到指定的 AVPlayerItem 上
     func attachTap(to item: AVPlayerItem, activateImmediately: Bool = true) async {
+        // 避免重复为同一 item 挂载探针（如预加载阶段已挂载过）
+        if let existingID = itemTapIDs.object(forKey: item) as UUID? {
+            if activateImmediately {
+                tapBuffer.setActiveTapID(existingID)
+            }
+            return
+        }
         do {
             let tracks = try await item.asset.loadTracks(withMediaType: .audio)
             guard !Task.isCancelled, let track = tracks.first else { return }
 
             let tapID = UUID()
             guard let tap = makeAudioTap(id: tapID) else { return }
-            registerTap(tapID, for: item, activateImmediately: activateImmediately)
+            itemTapIDs.setObject(tapID as NSUUID, forKey: item)
+            if activateImmediately {
+                tapBuffer.setActiveTapID(tapID)
+            }
 
             let params = AVMutableAudioMixInputParameters(track: track)
             params.audioTapProcessor = tap
@@ -399,16 +471,8 @@ final class AudioSpectrumManager {
         }
     }
 
-    /// 切换当前生效的频谱数据源到指定 AVPlayerItem 对应的探针
     func activateTap(for item: AVPlayerItem?) {
         guard let item, let tapID = itemTapIDs.object(forKey: item) as UUID? else { return }
         tapBuffer.setActiveTapID(tapID)
-    }
-
-    // MARK: - Analysis (按需驱动 30 FPS 频域解析与物理阻尼)
-
-    /// 由动画渲染循环按需调用，执行单帧 FFT 频域能量提取与物理阻尼计算
-    func updateLevelsForNextFrame() {
-        performSpectrumAnalysis()
     }
 }

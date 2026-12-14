@@ -27,8 +27,12 @@ struct FMVinylRecordView: View {
                         y: isHovering ? 14 : 12
                     )
 
-                // 旋转黑胶盘面 (通过 CoreAnimation 硬件驱动，零 CPU 开销)
-                VinylDiscRepresentable(image: coverImage, isPlaying: player.isPlaying, size: 260)
+                // 旋转黑胶盘面 (全屏歌词遮挡时自动停转，零后台 GPU 合成)
+                VinylDiscRepresentable(
+                    image: coverImage,
+                    isPlaying: player.isPlaying && !player.isShowingLyrics,
+                    size: 260
+                )
                     .frame(width: 260, height: 260)
                     .allowsHitTesting(false)
 
@@ -137,6 +141,7 @@ private final class VinylDiscNSView: NSView {
     private var isSpinning = false
     private var desiredPlaying = false
     private var isWindowVisible = false
+    private var lastImageID: ObjectIdentifier?
     private var visibilityObserver: NSViewWindowVisibilityObserver?
     private let discSize: CGFloat
 
@@ -235,11 +240,13 @@ private final class VinylDiscNSView: NSView {
     }
 
     func update(image: NSImage?, isPlaying: Bool) {
-        if let img = image {
-            if let cgImage = img.cgImage(forProposedRect: nil, context: nil, hints: nil) {
-                artworkLayer.contents = cgImage
+        let newID = image.map(ObjectIdentifier.init)
+        if newID != lastImageID {
+            lastImageID = newID
+            if let img = image {
+                artworkLayer.contents = img.cgImage(forProposedRect: nil, context: nil, hints: nil) ?? img
             } else {
-                artworkLayer.contents = img
+                artworkLayer.contents = nil
             }
         }
 

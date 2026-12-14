@@ -171,7 +171,6 @@ struct DesktopLyricsSettingsWindowView: View {
                     RoundedRectangle(cornerRadius: 14, style: .continuous)
                         .stroke(Color.primary.opacity(0.12), lineWidth: 1)
                 )
-                .shadow(color: .black.opacity(0.35), radius: 16, y: 6)
         )
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
     }

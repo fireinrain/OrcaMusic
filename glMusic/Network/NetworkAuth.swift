@@ -8,20 +8,27 @@
 import Foundation
 import AppKit
 import CoreImage
+import os
 @preconcurrency import NeteaseCloudMusicAPI
 
 // MARK: - NetworkManager Authentication & Account Extensions
 
 extension NetworkManager {
 
-    // MARK: - Cookie 管理 (钥匙串加密安全隔离)
+    // MARK: - Cookie 管理 (钥匙串持久化 + O(1) 内存热缓存)
 
     var cookie: String? {
         get {
-            KeychainHelper.loadCookie() ?? UserDefaults.standard.string(forKey: "netease_cookie")
+            cookieCacheLock.withLock { $0 }
         }
         set {
-            if let val = newValue, !val.isEmpty {
+            let normalized = (newValue?.isEmpty == false) ? newValue : nil
+            let previous = cookieCacheLock.withLock { current -> String? in
+                let prev = current
+                current = normalized
+                return prev
+            }
+            if let val = normalized {
                 KeychainHelper.saveCookie(val)
                 UserDefaults.standard.removeObject(forKey: "netease_cookie")
                 client.setCookie(val)
@@ -30,18 +37,18 @@ extension NetworkManager {
                 UserDefaults.standard.removeObject(forKey: "netease_cookie")
                 resetClientSession()
             }
+            if previous != normalized {
+                Task { await clearCache() }
+            }
         }
     }
 
     var isLoggedIn: Bool {
-        guard let userCookie = cookie else { return false }
-        return !userCookie.isEmpty
+        cookieCacheLock.withLock { !($0?.isEmpty ?? true) }
     }
 
     func logout() {
         cookie = nil
-        resetClientSession()
-        Task { await clearCache() }
     }
 
     // MARK: - 游客登录（获取基础 Cookie）
@@ -68,12 +75,10 @@ extension NetworkManager {
         let resp = try await client.loginQrCreate(key: key, qrimg: true)
         let dataDict = resp.body["data"] as? [String: Any] ?? resp.body
 
-        // 优先使用服务端返回的 base64 图片
         if let qrimg = dataDict["qrimg"] as? String, !qrimg.isEmpty {
             return qrimg
         }
 
-        // 若仅返回 qrurl，本地通过 CoreImage 生成二维码 Base64
         if let qrurl = dataDict["qrurl"] as? String,
            let qrData = qrurl.data(using: .utf8),
            let filter = CIFilter(name: "CIQRCodeGenerator") {

@@ -7,7 +7,6 @@
 
 import SwiftUI
 
-/// 语言切换弹窗视图
 struct LanguagePickerView: View {
     @Environment(ThemeManager.self) private var themeManager
     @Environment(LanguageManager.self) private var languageManager
@@ -15,23 +14,12 @@ struct LanguagePickerView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 8) {
-                Image(systemName: "globe")
-                    .foregroundStyle(themeManager.accentColor)
-                    .font(.system(size: 15))
-                Text("界面语言".localized)
-                    .font(.headline)
-                Spacer()
-                Text(languageManager.currentLanguage.displayName)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-
-            Text("选择界面显示语言，即时生效".localized)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-
-            Divider()
+            PopoverPickerHeader(
+                icon: "globe",
+                title: "界面语言".localized,
+                trailingText: languageManager.currentLanguage.displayName,
+                subtitle: "选择界面显示语言，即时生效".localized
+            )
 
             VStack(spacing: 6) {
                 ForEach(AppLanguage.allCases) { lang in
@@ -93,17 +81,15 @@ struct LanguagePickerView: View {
     }
 }
 
-/// 放置在侧边栏底部的快捷语言切换按钮
 struct LanguagePickerButton: View {
-    @Environment(ThemeManager.self) private var themeManager
     @Environment(LanguageManager.self) private var languageManager
     @State private var showPopover = false
-    @State private var isHovered = false
 
     var body: some View {
-        Button {
-            showPopover.toggle()
-        } label: {
+        SidebarFooterPillButton(
+            helpText: "切换语言（当前: %@）".localized(with: languageManager.currentLanguage.displayName),
+            isPresented: $showPopover
+        ) {
             HStack(spacing: 5) {
                 Image(systemName: "globe")
                     .font(.system(size: 11))
@@ -113,25 +99,8 @@ struct LanguagePickerButton: View {
                     .foregroundStyle(.primary)
                     .lineLimit(1)
             }
-            .frame(maxWidth: .infinity)
-            .frame(height: 26)
-            .background(
-                RoundedRectangle(cornerRadius: 6)
-                    .fill(isHovered ? Color.primary.opacity(0.08) : Color.primary.opacity(0.04))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 6)
-                    .stroke(Color.primary.opacity(isHovered ? 0.12 : 0.04), lineWidth: 0.5)
-            )
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .onHover { isHovered = $0 }
-        .help("切换语言（当前: %@）".localized(with: languageManager.currentLanguage.displayName))
-        .popover(isPresented: $showPopover, arrowEdge: .top) {
-            LanguagePickerView {
-                showPopover = false
-            }
+        } popoverContent: {
+            LanguagePickerView { showPopover = false }
         }
     }
 }

@@ -6,15 +6,13 @@
 //
 
 import SwiftUI
-import NeteaseCloudMusicAPI
 
 struct MenuBarView: View {
     @Environment(PlayerManager.self) private var player
     @Environment(ThemeManager.self) private var themeManager
-    @Environment(LanguageManager.self) private var languageManager
 
     var body: some View {
-        @Bindable var player = player
+        let desktopLyrics = DesktopLyricsManager.shared
 
         VStack(spacing: 12) {
             // MARK: - Header
@@ -32,44 +30,28 @@ struct MenuBarView: View {
                 Spacer()
 
                 HStack(spacing: 8) {
-                    if DesktopLyricsManager.shared.isShowing {
-                        // 桌面歌词外观设置
-                        Button {
-                            DesktopLyricsManager.shared.toggleSettings()
-                        } label: {
+                    if desktopLyrics.isShowing {
+                        Button { desktopLyrics.toggleSettings() } label: {
                             Image(systemName: "paintpalette.fill")
                                 .font(.system(size: 11))
-                                .foregroundStyle(
-                                    DesktopLyricsManager.shared.isShowingSettings
-                                        ? themeManager.accentColor : .secondary
-                                )
+                                .foregroundStyle(desktopLyrics.isShowingSettings ? themeManager.accentColor : .secondary)
                         }
                         .buttonStyle(.plain)
                         .help("桌面歌词外观设置".localized)
 
-                        // 桌面歌词锁定/解锁切换
-                        Button {
-                            DesktopLyricsManager.shared.toggleLock()
-                        } label: {
-                            Image(systemName: DesktopLyricsManager.shared.isLocked ? "lock.fill" : "lock.open.fill")
+                        Button { desktopLyrics.toggleLock() } label: {
+                            Image(systemName: desktopLyrics.isLocked ? "lock.fill" : "lock.open.fill")
                                 .font(.system(size: 11))
-                                .foregroundStyle(DesktopLyricsManager.shared.isLocked ? .orange : .secondary)
+                                .foregroundStyle(desktopLyrics.isLocked ? .orange : .secondary)
                         }
                         .buttonStyle(.plain)
-                        .help(
-                            DesktopLyricsManager.shared.isLocked ? "解锁桌面歌词 (⇧⌘L)".localized : "锁定桌面歌词 (⇧⌘L)".localized
-                        )
+                        .help(desktopLyrics.isLocked ? "解锁桌面歌词 (⇧⌘L)".localized : "锁定桌面歌词 (⇧⌘L)".localized)
                     }
 
-                    // 桌面歌词开关
-                    Button {
-                        DesktopLyricsManager.shared.toggle()
-                    } label: {
-                        Image(systemName: DesktopLyricsManager.shared.isShowing ? "text.bubble.fill" : "text.bubble")
+                    Button { desktopLyrics.toggle() } label: {
+                        Image(systemName: desktopLyrics.isShowing ? "text.bubble.fill" : "text.bubble")
                             .font(.system(size: 11))
-                            .foregroundStyle(
-                                DesktopLyricsManager.shared.isShowing ? themeManager.accentColor : .secondary
-                            )
+                            .foregroundStyle(desktopLyrics.isShowing ? themeManager.accentColor : .secondary)
                     }
                     .buttonStyle(.plain)
                     .help("桌面悬浮歌词 (⇧⌘D)".localized)
@@ -108,10 +90,7 @@ struct MenuBarView: View {
             // MARK: - Song Info
             if let song = player.currentSong {
                 HStack(spacing: 10) {
-                    // 封面 (异步 ImageIO 降采样与内存 NSCache 缓存)
                     SongCoverThumbnailView(song: song, size: 44)
-                        .frame(width: 44, height: 44)
-                        .clipShape(RoundedRectangle(cornerRadius: 6))
 
                     VStack(alignment: .leading, spacing: 3) {
                         Text(song.name)
@@ -140,8 +119,8 @@ struct MenuBarView: View {
                 }
                 .padding(.horizontal, 4)
 
-                // 进度条与时间 (独立隔离渲染)
-                MenuBarProgressSection(player: player)
+                PlaybackProgressView(labelFontSize: 9, spacing: 3)
+                    .padding(.horizontal, 4)
             } else {
                 HStack(spacing: 10) {
                     RoundedRectangle(cornerRadius: 6)
@@ -225,18 +204,8 @@ struct MenuBarView: View {
             }
             .padding(.vertical, 2)
 
-            // MARK: - Volume Bar
-            HStack(spacing: 8) {
-                Image(systemName: player.volume > 0 ? "speaker.wave.2.fill" : "speaker.slash.fill")
-                    .font(.system(size: 10))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 14)
-
-                Slider(value: $player.volume, in: 0...1)
-                    .controlSize(.mini)
-                    .tint(themeManager.accentColor)
-            }
-            .padding(.horizontal, 4)
+            MenuBarVolumeBar()
+                .padding(.horizontal, 4)
         }
         .padding(12)
         .frame(width: 270)
@@ -251,32 +220,21 @@ struct MenuBarView: View {
     }
 }
 
-// MARK: - Isolated MenuBar Progress Section
-
-private struct MenuBarProgressSection: View {
-    @Bindable var player: PlayerManager
+private struct MenuBarVolumeBar: View {
+    @Environment(PlayerManager.self) private var player
+    @Environment(ThemeManager.self) private var themeManager
 
     var body: some View {
-        VStack(spacing: 3) {
-            ProgressSlider(
-                value: $player.sliderProgress,
-                trackHeight: 3,
-                commitsOnDragEnd: true,
-                onCommit: { fraction in
-                    player.seek(byProgress: fraction)
-                }
-            )
+        @Bindable var boundPlayer = player
+        HStack(spacing: 8) {
+            Image(systemName: player.volume > 0 ? "speaker.wave.2.fill" : "speaker.slash.fill")
+                .font(.system(size: 10))
+                .foregroundStyle(.secondary)
+                .frame(width: 14)
 
-            HStack {
-                Text(player.currentTimeText)
-                    .font(.system(size: 9).monospacedDigit())
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Text(player.remainingTimeText)
-                    .font(.system(size: 9).monospacedDigit())
-                    .foregroundStyle(.secondary)
-            }
+            Slider(value: $boundPlayer.volume, in: 0...1)
+                .controlSize(.mini)
+                .tint(themeManager.accentColor)
         }
-        .padding(.horizontal, 4)
     }
 }

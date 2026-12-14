@@ -6,14 +6,12 @@
 //
 
 import SwiftUI
-import NeteaseCloudMusicAPI
 
 struct CustomPlaylistDetailView: View {
     let playlistId: String
     var onBack: (() -> Void)?
     var onDelete: (() -> Void)?
 
-    @Environment(PlayerManager.self) private var player
     @Environment(ThemeManager.self) private var themeManager
     private var playlistManager = CustomPlaylistManager.shared
 
@@ -27,76 +25,55 @@ struct CustomPlaylistDetailView: View {
     }
 
     var body: some View {
-        ZStack(alignment: .top) {
-            ScrollView {
-                if let currentPlaylist = playlist {
-                    if currentPlaylist.songs.isEmpty {
-                        emptyStateView
-                    } else {
-                        LazyVStack(spacing: 0) {
-                            ForEach(currentPlaylist.songs.indexed()) { item in
-                                UnifiedSongRow(
-                                    song: item.element,
-                                    index: item.index + 1,
-                                    allSongs: currentPlaylist.songs,
-                                    onDeleteFromPlaylist: {
-                                        playlistManager.removeSong(songId: item.element.id, fromPlaylistId: playlistId)
-                                    }
-                                )
-                            }
-                        }
-                        .padding(.bottom, 120)
-                    }
+        ScrollView {
+            if let currentPlaylist = playlist {
+                if currentPlaylist.songs.isEmpty {
+                    ContentStateView(
+                        icon: "music.note",
+                        title: "歌单暂无歌曲".localized,
+                        subtitle: "在任意歌曲右键选择「添加到歌单」即可收藏至此".localized
+                    )
+                    .padding(.top, 40)
                 } else {
-                    VStack(spacing: 12) {
-                        Image(systemName: "music.note")
-                            .font(.system(size: 36))
-                            .foregroundStyle(.tertiary)
-                        Text("歌单不存在或已删除".localized)
-                            .font(.headline)
-                            .foregroundStyle(.secondary)
+                    LazyVStack(spacing: 0) {
+                        ForEach(currentPlaylist.songs.indexed()) { item in
+                            UnifiedSongRow(
+                                song: item.element,
+                                index: item.index + 1,
+                                allSongs: currentPlaylist.songs,
+                                onDeleteFromPlaylist: {
+                                    playlistManager.removeSong(songId: item.element.id, fromPlaylistId: playlistId)
+                                }
+                            )
+                        }
                     }
-                    .frame(maxWidth: .infinity, minHeight: 200)
                     .padding(.bottom, 120)
                 }
+            } else {
+                ContentStateView(icon: "music.note", title: "歌单不存在或已删除".localized)
+                    .padding(.bottom, 120)
             }
-            .safeAreaInset(edge: .top, spacing: 0) {
-                // 顶部常驻固定导航栏 (不随下方列表滚动，与推荐歌单样式完全一致)
-                if let onBack = onBack {
-                    VStack {
-                        HStack(alignment: .top) {
-                            topPinnedBar(onBack: onBack)
-
-                            if let currentPlaylist = playlist {
-                                headerSection(currentPlaylist)
-                                    .padding(.top, 12)
-                                    .padding(.trailing, 24)
-                            }
-                        }
-
-                        // Column headers
-                        if let currentPlaylist = playlist, !currentPlaylist.songs.isEmpty {
-                            HStack(spacing: 0) {
-                                Text("#").frame(width: 36, alignment: .center)
-                                Text("标题".localized).frame(maxWidth: .infinity, alignment: .leading)
-                                Text("艺人".localized).frame(width: 160, alignment: .leading)
-                                Text("专辑".localized).frame(width: 160, alignment: .leading)
-                                Image(systemName: "clock").frame(width: 60, alignment: .trailing)
-                            }
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 24)
-                            .padding(.bottom, 6)
-
-                            Divider()
-                                .padding(.horizontal, 24)
-                                .opacity(0.4)
-                        }
+        }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            VStack(spacing: 0) {
+                HStack(alignment: .top) {
+                    if let onBack {
+                        DetailBackButton(onBack: onBack)
                     }
-                    .background(.ultraThinMaterial)
-                    .zIndex(1)
+                    if let currentPlaylist = playlist {
+                        headerSection(currentPlaylist)
+                            .padding(.top, 12)
+                            .padding(.leading, onBack == nil ? 24 : 0)
+                            .padding(.trailing, 24)
+                    }
+                }
+
+                if let currentPlaylist = playlist, !currentPlaylist.songs.isEmpty {
+                    SongTableHeader()
                 }
             }
+            .background(.ultraThinMaterial)
+            .zIndex(1)
         }
         .padding(.top, 6)
         .sheet(isPresented: $showRenameSheet) {
@@ -117,27 +94,8 @@ struct CustomPlaylistDetailView: View {
         }
     }
 
-    // MARK: - Top Pinned Bar
-
-    private func topPinnedBar(onBack: @escaping () -> Void) -> some View {
-        Button(action: onBack) {
-            Image(systemName: "chevron.left")
-                .font(.system(size: 14, weight: .bold))
-                .foregroundStyle(themeManager.accentColor)
-                .padding(8)
-                .background(themeManager.tintColor, in: Circle())
-        }
-        .padding(.horizontal, 6)
-        .buttonStyle(.plain)
-        .keyboardShortcut("[", modifiers: [.command])
-        .help("返回 (⌘[)".localized)
-    }
-
-    // MARK: - Header Section
-
     private func headerSection(_ currentPlaylist: CustomPlaylist) -> some View {
         HStack(alignment: .top) {
-            // 封面 (与推荐歌单 180x180 规格保持一致)
             CachedAsyncCoverView(
                 urlString: currentPlaylist.coverUrl,
                 placeholderIcon: "music.note.list",
@@ -147,7 +105,6 @@ struct CustomPlaylistDetailView: View {
             .frame(width: 180, height: 180)
             .shadow(color: .black.opacity(0.15), radius: 6, y: 3)
 
-            // 信息详情
             VStack(alignment: .leading, spacing: 8) {
                 Text("自建歌单".localized)
                     .font(.caption)
@@ -171,7 +128,6 @@ struct CustomPlaylistDetailView: View {
 
                 Spacer()
 
-                // 操作按钮组 (与推荐歌单统一使用 PlaybackActionBar，并附加编辑与删除胶囊按钮)
                 HStack(spacing: 12) {
                     if !currentPlaylist.songs.isEmpty {
                         PlaybackActionBar(songs: currentPlaylist.songs, downloadHelpText: "下载此歌单中的全部歌曲到本地".localized)
@@ -215,41 +171,6 @@ struct CustomPlaylistDetailView: View {
             .frame(height: 200)
         }
     }
-
-    private var coverPlaceholder: some View {
-        LinearGradient(
-            colors: [themeManager.accentColor.opacity(0.75), themeManager.accentColor.opacity(0.35)],
-            startPoint: .topLeading,
-            endPoint: .bottomTrailing
-        )
-        .overlay(
-            Image(systemName: "music.note.list")
-                .font(.system(size: 46))
-                .foregroundStyle(.white.opacity(0.9))
-        )
-    }
-
-    // MARK: - 空状态提示
-
-    private var emptyStateView: some View {
-        VStack(spacing: 14) {
-            Image(systemName: "music.note")
-                .font(.system(size: 36))
-                .foregroundStyle(.tertiary)
-
-            Text("歌单暂无歌曲".localized)
-                .font(.headline)
-                .foregroundStyle(.secondary)
-
-            Text("在任意歌曲右键选择「添加到歌单」即可收藏至此".localized)
-                .font(.subheadline)
-                .foregroundStyle(.tertiary)
-        }
-        .frame(maxWidth: .infinity, minHeight: 200)
-        .padding(.top, 40)
-    }
-
-    // MARK: - Rename Sheet
 
     private var renameSheet: some View {
         VStack(spacing: 16) {

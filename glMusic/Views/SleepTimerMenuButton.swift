@@ -18,28 +18,13 @@ struct SleepTimerMenuButton: View {
                     Divider()
                 }
 
-                Button {
-                    sleepTimer.start(option: .minutes(15), player: player)
-                } label: {
-                    optionLabel(option: .minutes(15), title: "15 分钟".localized)
-                }
-
-                Button {
-                    sleepTimer.start(option: .minutes(30), player: player)
-                } label: {
-                    optionLabel(option: .minutes(30), title: "30 分钟".localized)
-                }
-
-                Button {
-                    sleepTimer.start(option: .minutes(45), player: player)
-                } label: {
-                    optionLabel(option: .minutes(45), title: "45 分钟".localized)
-                }
-
-                Button {
-                    sleepTimer.start(option: .minutes(60), player: player)
-                } label: {
-                    optionLabel(option: .minutes(60), title: "60 分钟".localized)
+                ForEach(SleepTimerOption.minutePresets, id: \.self) { minutes in
+                    let option = SleepTimerOption.minutes(minutes)
+                    Button {
+                        sleepTimer.start(option: option, player: player)
+                    } label: {
+                        optionLabel(option: option, title: option.title)
+                    }
                 }
 
                 Divider()

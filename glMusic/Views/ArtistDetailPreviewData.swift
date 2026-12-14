@@ -6,6 +6,7 @@
 //
 
 
+#if DEBUG
 import Foundation
 
 enum ArtistDetailPreviewData {
@@ -128,3 +129,4 @@ enum ArtistDetailPreviewData {
         )
     ]
 }
+#endif

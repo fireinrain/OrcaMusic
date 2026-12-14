@@ -12,15 +12,12 @@ func setCALayer(_ layer: CALayer, animating shouldAnimate: Bool) {
             layer.speed = 1.0
             layer.timeOffset = 0.0
             layer.beginTime = 0.0
-            let timeSincePause = layer.convertTime(CACurrentMediaTime(), from: nil) - pausedTime
-            layer.beginTime = timeSincePause
+            layer.beginTime = layer.convertTime(CACurrentMediaTime(), from: nil) - pausedTime
         }
-    } else {
-        if layer.speed != 0.0 {
-            let pausedTime = layer.convertTime(CACurrentMediaTime(), from: nil)
-            layer.speed = 0.0
-            layer.timeOffset = pausedTime
-        }
+    } else if layer.speed != 0.0 {
+        let pausedTime = layer.convertTime(CACurrentMediaTime(), from: nil)
+        layer.speed = 0.0
+        layer.timeOffset = pausedTime
     }
 }
 
@@ -37,9 +34,7 @@ final class NSViewWindowVisibilityObserver {
     }
 
     func updateWindowObservers() {
-        for token in tokens {
-            NotificationCenter.default.removeObserver(token)
-        }
+        for token in tokens { NotificationCenter.default.removeObserver(token) }
         tokens.removeAll()
 
         guard let window = view?.window else {
@@ -59,11 +54,7 @@ final class NSViewWindowVisibilityObserver {
             let token = center.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated {
                     guard let self else { return }
-                    if isWillClose {
-                        self.setVisible(false)
-                    } else {
-                        self.refreshVisibility()
-                    }
+                    if isWillClose { self.setVisible(false) } else { self.refreshVisibility() }
                 }
             }
             tokens.append(token)
@@ -76,9 +67,7 @@ final class NSViewWindowVisibilityObserver {
             setVisible(false)
             return
         }
-        let isOccluded = !window.occlusionState.contains(.visible)
-        let visible = window.isVisible && !window.isMiniaturized && !isOccluded
-        setVisible(visible)
+        setVisible(window.isVisible && !window.isMiniaturized && window.occlusionState.contains(.visible))
     }
 
     private func setVisible(_ newValue: Bool) {
@@ -88,16 +77,18 @@ final class NSViewWindowVisibilityObserver {
     }
 
     deinit {
-        for token in tokens {
-            NotificationCenter.default.removeObserver(token)
-        }
+        for token in tokens { NotificationCenter.default.removeObserver(token) }
     }
 }
 
-// MARK: - CoreAnimation 硬件加速流光画布 (GPU 纹理合成器驱动，0.0% CPU 占用)
+// MARK: - CoreAnimation 硬件加速流光画布 (64x64 硬件双线性纹理，缩放零重绘，16x 低开销)
 
 final class FluidAuraNSView: NSView {
+    private static let sharedColorSpace = CGColorSpaceCreateDeviceRGB()
+    private static let auraTextureSize = 64
+
     private let orbCount = 5
+    private let baseGradientLayer = CAGradientLayer()
     private var orbLayers: [CALayer] = []
     private var currentSongId: Int = -1
     private var isPlaying: Bool = true
@@ -105,6 +96,7 @@ final class FluidAuraNSView: NSView {
     private var isWindowVisible: Bool = false
     private var visibilityObserver: NSViewWindowVisibilityObserver?
     private var currentPalette: ArtworkColorPalette?
+    private var hasAppliedPaletteTextures: Bool = false
     private var lastBounds: CGSize = .zero
     private var hasConfiguredLayout: Bool = false
 
@@ -132,10 +124,16 @@ final class FluidAuraNSView: NSView {
         wantsLayer = true
         let root = CALayer()
         root.masksToBounds = true
-        root.backgroundColor = NSColor(srgbRed: 0.04, green: 0.05, blue: 0.08, alpha: 1.0).cgColor
+        root.backgroundColor = NSColor(srgbRed: 0.12, green: 0.14, blue: 0.22, alpha: 1.0).cgColor
         self.layer = root
 
-        // 创建 5 个高保真平滑羽化同心光环图层 (硬件纹理 Quad，纯 GPU 硬件直通合成，0 CPU 损耗)
+        // 全屏柔和底层渐变，彻底避免四角透出死黑底色
+        baseGradientLayer.type = .axial
+        baseGradientLayer.startPoint = CGPoint(x: 0.0, y: 0.0)
+        baseGradientLayer.endPoint = CGPoint(x: 1.0, y: 1.0)
+        baseGradientLayer.locations = [0.0, 0.5, 1.0]
+        root.addSublayer(baseGradientLayer)
+
         for _ in 0..<orbCount {
             let orb = CALayer()
             orb.minificationFilter = .linear
@@ -162,8 +160,11 @@ final class FluidAuraNSView: NSView {
         let width = bounds.width
         let height = bounds.height
         guard width > 20 && height > 20 else { return }
-
         layer?.frame = bounds
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        baseGradientLayer.frame = bounds
+        CATransaction.commit()
 
         if !hasConfiguredLayout || abs(width - lastBounds.width) > 1 || abs(height - lastBounds.height) > 1 {
             lastBounds = bounds.size
@@ -176,11 +177,13 @@ final class FluidAuraNSView: NSView {
         let songChanged = (songId != currentSongId)
         currentSongId = songId
 
-        if songChanged || currentPalette != palette {
-            applyColors(from: palette, animated: songChanged && currentPalette != nil)
+        if !hasAppliedPaletteTextures || songChanged || currentPalette != palette {
+            applyColors(from: palette, animated: songChanged && hasAppliedPaletteTextures)
         }
 
-        updateAnimationSpeed(isPlaying: isPlaying, isFluidMotionEnabled: isFluidMotionEnabled)
+        self.isPlaying = isPlaying
+        self.isFluidMotionEnabled = isFluidMotionEnabled
+        applyAnimationSpeed()
     }
 
     private func applyLayoutAndAnimations() {
@@ -188,247 +191,142 @@ final class FluidAuraNSView: NSView {
         let height = bounds.height
         guard width > 20 && height > 20 else { return }
 
-        let orbDiameter = max(width, height) * 0.95
-        let shimmerDiameter = max(width, height) * 0.70
-
+        let orbDiameter = max(width, height) * 1.35
+        let shimmerDiameter = max(width, height) * 0.90
         let orbBounds = CGRect(x: 0, y: 0, width: orbDiameter, height: orbDiameter)
         let shimmerBounds = CGRect(x: 0, y: 0, width: shimmerDiameter, height: shimmerDiameter)
 
-        let centers: [CGPoint] = [
-            CGPoint(x: width * 0.38, y: height * 0.36),
-            CGPoint(x: width * 0.62, y: height * 0.54),
-            CGPoint(x: width * 0.48, y: height * 0.50),
-            CGPoint(x: width * 0.50, y: height * 0.50),
-            CGPoint(x: width * 0.50, y: height * 0.45)
+        // 四象限舒展分布 + 扩大光斑半径，柔和覆盖画面四角而不出现暗角
+        let specs: [(cx: CGFloat, cy: CGFloat, ax: CGFloat, ay: CGFloat, fx: CGFloat, fy: CGFloat, dur: CFTimeInterval)] = [
+            (0.22, 0.24, 0.16, 0.14, 1.0, 2.0, 18.5),
+            (0.78, 0.26, 0.16, 0.14, 1.0, 1.0, 21.2),
+            (0.24, 0.76, 0.16, 0.14, 2.0, 1.0, 16.0),
+            (0.76, 0.74, 0.15, 0.14, 1.0, 2.0, 24.0),
+            (0.50, 0.48, 0.20, 0.14, 1.0, 2.0, 15.0)
         ]
-
-        let paths: [CGPath] = [
-            makeLissajousPath(
-                width: width, height: height,
-                centerX: 0.38, centerY: 0.36,
-                ampX: 0.18, ampY: 0.12,
-                freqX: 1.0, freqY: 2.0
-            ),
-            makeLissajousPath(
-                width: width, height: height,
-                centerX: 0.62, centerY: 0.54,
-                ampX: 0.16, ampY: 0.14,
-                freqX: 1.0, freqY: 1.0
-            ),
-            makeLissajousPath(
-                width: width, height: height,
-                centerX: 0.48, centerY: 0.50,
-                ampX: 0.18, ampY: 0.15,
-                freqX: 2.0, freqY: 1.0
-            ),
-            makeLissajousPath(
-                width: width, height: height,
-                centerX: 0.50, centerY: 0.50,
-                ampX: 0.12, ampY: 0.10,
-                freqX: 1.0, freqY: 2.0
-            ),
-            makeLissajousPath(
-                width: width, height: height,
-                centerX: 0.50, centerY: 0.45,
-                ampX: 0.22, ampY: 0.12,
-                freqX: 1.0, freqY: 2.0
-            )
-        ]
-
-        // 舒缓优雅的慢速周期 (14.0s ~ 24.0s)：呼吸从容、清晰流动且不急促
-        let moveDurations: [CFTimeInterval] = [18.5, 21.2, 16.0, 24.0, 15.0]
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-
-        for (idx, orb) in orbLayers.enumerated() {
-            guard idx < paths.count else { continue }
+        baseGradientLayer.frame = bounds
+        for (idx, orb) in orbLayers.enumerated() where idx < specs.count {
+            let s = specs[idx]
             orb.bounds = (idx == 4) ? shimmerBounds : orbBounds
-            orb.position = centers[idx]
-            orb.opacity = (idx == 4) ? 0.35 : 0.75
-
+            orb.position = CGPoint(x: width * s.cx, y: height * s.cy)
+            orb.opacity = (idx == 4) ? 0.30 : 0.78
             orb.removeAllAnimations()
 
-            // 舒缓温润的闭合大轨迹巡游 (纯 GPU 坐标位移，WindowServer 仅做位置偏移，0 重采样与 0% CPU 损耗)
             let posAnim = CAKeyframeAnimation(keyPath: "position")
-            posAnim.path = paths[idx]
-            posAnim.duration = moveDurations[idx]
+            posAnim.path = makeLissajousPath(
+                width: width, height: height,
+                centerX: s.cx, centerY: s.cy,
+                ampX: s.ax, ampY: s.ay,
+                freqX: s.fx, freqY: s.fy
+            )
+            posAnim.duration = s.dur
             posAnim.repeatCount = .infinity
             posAnim.calculationMode = .paced
             posAnim.isRemovedOnCompletion = false
             orb.add(posAnim, forKey: "fluidPosition")
         }
-
         CATransaction.commit()
 
-        if let palette = currentPalette {
+        // 仅在尚未应用纹理时补绘，缩放窗口绝不重新生成 5 张光斑纹理
+        if !hasAppliedPaletteTextures, let palette = currentPalette {
             applyColors(from: palette, animated: false)
         }
-
-        updateAnimationSpeed(isPlaying: isPlaying, isFluidMotionEnabled: isFluidMotionEnabled)
+        applyAnimationSpeed()
     }
 
     private func applyColors(from palette: ArtworkColorPalette, animated: Bool) {
         currentPalette = palette
+        hasAppliedPaletteTextures = true
         guard orbLayers.count >= 5 else { return }
 
         let colors = palette.colors
+        let shimmerMid = palette.accent.blended(withFraction: 0.60, of: .white) ?? .white
 
-        let updates: () -> Void = { [weak self] in
-            guard let self = self else { return }
-            self.layer?.backgroundColor = palette.baseBackground.cgColor
-
-            for (idx, orb) in self.orbLayers.enumerated() {
-                if idx < 4 {
-                    let clr = colors[idx]
-                    if let img = self.makeRadialAuraImage(color: clr) {
-                        orb.contents = img
-                    }
-                } else {
-                    if let img = self.makeShimmerAuraImage(accentColor: palette.accent) {
-                        orb.contents = img
-                    }
-                }
-            }
-        }
-
+        CATransaction.begin()
         if animated {
-            CATransaction.begin()
             CATransaction.setAnimationDuration(1.2)
             CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeInEaseOut))
-            updates()
-            CATransaction.commit()
         } else {
-            CATransaction.begin()
             CATransaction.setDisableActions(true)
-            updates()
-            CATransaction.commit()
         }
+
+        let baseTint0 = (palette.primary.blended(withFraction: 0.42, of: palette.baseBackground) ?? palette.primary).cgColor
+        let baseTint1 = (palette.secondary.blended(withFraction: 0.45, of: palette.baseBackground) ?? palette.secondary).cgColor
+        let baseTint2 = (palette.ambient.blended(withFraction: 0.42, of: palette.baseBackground) ?? palette.ambient).cgColor
+        layer?.backgroundColor = baseTint1
+        baseGradientLayer.colors = [baseTint0, baseTint1, baseTint2]
+        for idx in 0..<4 {
+            let clr = colors[idx]
+            orbLayers[idx].contents = makeRadialGradientImage(
+                colors: [
+                    clr.withAlphaComponent(0.92).cgColor,
+                    clr.withAlphaComponent(0.72).cgColor,
+                    clr.withAlphaComponent(0.42).cgColor,
+                    clr.withAlphaComponent(0.16).cgColor,
+                    clr.withAlphaComponent(0.0).cgColor
+                ],
+                locations: [0.0, 0.30, 0.60, 0.85, 1.0]
+            )
+        }
+        orbLayers[4].contents = makeRadialGradientImage(
+            colors: [
+                NSColor.white.withAlphaComponent(0.65).cgColor,
+                shimmerMid.withAlphaComponent(0.40).cgColor,
+                shimmerMid.withAlphaComponent(0.18).cgColor,
+                shimmerMid.withAlphaComponent(0.04).cgColor,
+                NSColor.clear.cgColor
+            ],
+            locations: [0.0, 0.28, 0.55, 0.80, 1.0]
+        )
+        CATransaction.commit()
     }
 
-    private func makeRadialAuraImage(color: NSColor, size: CGFloat = 256) -> CGImage? {
-        let colorSpace = CGColorSpaceCreateDeviceRGB()
-        let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue
+    private func makeRadialGradientImage(colors: [CGColor], locations: [CGFloat]) -> CGImage? {
+        let size = Self.auraTextureSize
         guard let ctx = CGContext(
             data: nil,
-            width: Int(size),
-            height: Int(size),
+            width: size,
+            height: size,
             bitsPerComponent: 8,
-            bytesPerRow: Int(size) * 4,
-            space: colorSpace,
-            bitmapInfo: bitmapInfo
-        ) else { return nil }
-
-        let center = CGPoint(x: size / 2, y: size / 2)
-        let radius = size / 2
-
-        let colors = [
-            color.withAlphaComponent(0.95).cgColor,
-            color.withAlphaComponent(0.70).cgColor,
-            color.withAlphaComponent(0.35).cgColor,
-            color.withAlphaComponent(0.10).cgColor,
-            color.withAlphaComponent(0.0).cgColor
-        ] as CFArray
-
-        let locations: [CGFloat] = [0.0, 0.35, 0.65, 0.85, 1.0]
-
-        guard let gradient = CGGradient(
-            colorsSpace: colorSpace,
-            colors: colors,
+            bytesPerRow: size * 4,
+            space: Self.sharedColorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ),
+        let gradient = CGGradient(
+            colorsSpace: Self.sharedColorSpace,
+            colors: colors as CFArray,
             locations: locations
         ) else { return nil }
 
-        ctx.drawRadialGradient(
-            gradient,
-            startCenter: center,
-            startRadius: 0,
-            endCenter: center,
-            endRadius: radius,
-            options: .drawsAfterEndLocation
-        )
-
+        let half = CGFloat(size) * 0.5
+        let center = CGPoint(x: half, y: half)
+        ctx.drawRadialGradient(gradient, startCenter: center, startRadius: 0, endCenter: center, endRadius: half, options: .drawsAfterEndLocation)
         return ctx.makeImage()
-    }
-
-    private func makeShimmerAuraImage(accentColor: NSColor, size: CGFloat = 256) -> CGImage? {
-        let colorSpace = CGColorSpaceCreateDeviceRGB()
-        let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue
-        guard let ctx = CGContext(
-            data: nil,
-            width: Int(size),
-            height: Int(size),
-            bitsPerComponent: 8,
-            bytesPerRow: Int(size) * 4,
-            space: colorSpace,
-            bitmapInfo: bitmapInfo
-        ) else { return nil }
-
-        let center = CGPoint(x: size / 2, y: size / 2)
-        let radius = size / 2
-
-        let shimmerMid = accentColor.blended(withFraction: 0.60, of: .white) ?? NSColor.white
-
-        let colors = [
-            NSColor.white.withAlphaComponent(0.65).cgColor,
-            shimmerMid.withAlphaComponent(0.40).cgColor,
-            shimmerMid.withAlphaComponent(0.18).cgColor,
-            shimmerMid.withAlphaComponent(0.04).cgColor,
-            NSColor.clear.cgColor
-        ] as CFArray
-
-        let locations: [CGFloat] = [0.0, 0.28, 0.55, 0.80, 1.0]
-
-        guard let gradient = CGGradient(
-            colorsSpace: colorSpace,
-            colors: colors,
-            locations: locations
-        ) else { return nil }
-
-        ctx.drawRadialGradient(
-            gradient,
-            startCenter: center,
-            startRadius: 0,
-            endCenter: center,
-            endRadius: radius,
-            options: .drawsAfterEndLocation
-        )
-
-        return ctx.makeImage()
-    }
-
-    private func updateAnimationSpeed(isPlaying: Bool, isFluidMotionEnabled: Bool) {
-        self.isPlaying = isPlaying
-        self.isFluidMotionEnabled = isFluidMotionEnabled
-        applyAnimationSpeed()
     }
 
     private func applyAnimationSpeed() {
         guard let rootLayer = self.layer else { return }
-        let shouldAnimate = isPlaying && isFluidMotionEnabled && isWindowVisible && window != nil
-        setCALayer(rootLayer, animating: shouldAnimate)
+        setCALayer(rootLayer, animating: isPlaying && isFluidMotionEnabled && isWindowVisible && window != nil)
     }
 
     private func makeLissajousPath(
-        width: CGFloat,
-        height: CGFloat,
-        centerX: CGFloat,
-        centerY: CGFloat,
-        ampX: CGFloat,
-        ampY: CGFloat,
-        freqX: CGFloat,
-        freqY: CGFloat,
+        width: CGFloat, height: CGFloat,
+        centerX: CGFloat, centerY: CGFloat,
+        ampX: CGFloat, ampY: CGFloat,
+        freqX: CGFloat, freqY: CGFloat,
         steps: Int = 48
     ) -> CGPath {
         let path = CGMutablePath()
         for stepIndex in 0...steps {
             let theta = (CGFloat(stepIndex) / CGFloat(steps)) * 2.0 * .pi
-            let posX = (centerX + ampX * sin(theta * freqX)) * width
-            let posY = (centerY + ampY * cos(theta * freqY)) * height
-            if stepIndex == 0 {
-                path.move(to: CGPoint(x: posX, y: posY))
-            } else {
-                path.addLine(to: CGPoint(x: posX, y: posY))
-            }
+            let pt = CGPoint(
+                x: (centerX + ampX * sin(theta * freqX)) * width,
+                y: (centerY + ampY * cos(theta * freqY)) * height
+            )
+            if stepIndex == 0 { path.move(to: pt) } else { path.addLine(to: pt) }
         }
         path.closeSubpath()
         return path

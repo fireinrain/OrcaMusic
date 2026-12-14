@@ -41,8 +41,6 @@ struct QueueHistoryRowView: View {
 
             // Cover
             SongCoverThumbnailView(song: song, size: 32)
-                .frame(width: 32, height: 32)
-                .clipShape(RoundedRectangle(cornerRadius: 4))
 
             // Title & Artist
             VStack(alignment: .leading, spacing: 2) {
@@ -94,32 +92,11 @@ struct QueueHistoryRowView: View {
             player.play(song)
         }
         .contextMenu {
-            Button {
-                player.play(song)
-            } label: {
-                Label("立即播放".localized, systemImage: "play.fill")
-            }
-
-            Button {
-                player.playNext(song)
-            } label: {
-                Label("下一首播放".localized, systemImage: "text.insert")
-            }
-
-            Button {
-                player.addToPlaylist(song)
-            } label: {
-                Label("添加到播放列表".localized, systemImage: "text.badge.plus")
-            }
-
-            // MARK: - 添加到自建歌单
-            AddToPlaylistMenu(song: song)
-
-            Divider()
-
-            Button(role: .destructive, action: onRemove) {
-                Label("从历史中移除".localized, systemImage: "trash")
-            }
+            SongContextMenuContent(
+                song: song,
+                destructiveActionTitle: "从历史中移除",
+                onDestructiveAction: onRemove
+            )
         }
     }
 }

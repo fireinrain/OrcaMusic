@@ -25,7 +25,6 @@ struct QueueView: View {
     @Binding var selection: String?
     @Environment(PlayerManager.self) private var player
     @Environment(ThemeManager.self) private var themeManager
-    @Environment(LanguageManager.self) private var languageManager
 
     @State private var selectedTab: QueueTab = .queue
     @State private var historyManager = HistoryManager.shared
@@ -132,17 +131,7 @@ struct QueueView: View {
     @ViewBuilder
     private var queueContent: some View {
         if player.playlist.isEmpty {
-            VStack(spacing: 8) {
-                Spacer()
-                Image(systemName: "music.note.list")
-                    .font(.system(size: 32))
-                    .foregroundStyle(.tertiary)
-                Text("清单为空".localized)
-                    .font(.system(size: 13))
-                    .foregroundStyle(.secondary)
-                Spacer()
-            }
-            .frame(maxWidth: .infinity)
+            ContentStateView(icon: "music.note.list", title: "清单为空".localized, iconSize: 32, minHeight: 300)
         } else {
             ScrollView {
                 LazyVStack(spacing: 2) {
@@ -181,17 +170,7 @@ struct QueueView: View {
     @ViewBuilder
     private var historyContent: some View {
         if historyManager.historyItems.isEmpty {
-            VStack(spacing: 8) {
-                Spacer()
-                Image(systemName: "clock.arrow.circlepath")
-                    .font(.system(size: 32))
-                    .foregroundStyle(.tertiary)
-                Text("暂无播放历史".localized)
-                    .font(.system(size: 13))
-                    .foregroundStyle(.secondary)
-                Spacer()
-            }
-            .frame(maxWidth: .infinity)
+            ContentStateView(icon: "clock.arrow.circlepath", title: "暂无播放历史".localized, iconSize: 32, minHeight: 300)
         } else {
             VStack(spacing: 0) {
                 ScrollView {

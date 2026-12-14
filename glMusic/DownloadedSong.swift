@@ -6,11 +6,10 @@
 //
 
 import Foundation
-import SwiftUI
 
 // MARK: - Downloaded Song Model
 
-struct DownloadedSong: Codable, Identifiable, Hashable {
+struct DownloadedSong: Codable, Identifiable, Hashable, Sendable {
     let id: Int
     let name: String
     let artist: String
@@ -28,22 +27,17 @@ struct DownloadedSong: Codable, Identifiable, Hashable {
         isLocalImport == true || id < 0
     }
 
-    var sourceBadgeText: String {
-        isLocal ? "本地" : "已下载"
-    }
-
-    var displayArtist: String { artist }
-    var displayAlbum: String { album }
     var durationText: String {
-        let totalSeconds = durationMs / 1000
-        return String(format: "%d:%02d", totalSeconds / 60, totalSeconds % 60)
+        let totalSeconds = max(0, durationMs / 1000)
+        let m = totalSeconds / 60
+        let s = totalSeconds % 60
+        return s < 10 ? "\(m):0\(s)" : "\(m):\(s)"
     }
 
     var fileSizeText: String {
         ByteCountFormatter.string(fromByteCount: fileSize, countStyle: .file)
     }
 
-    /// 转换为 APISong 供 PlayerManager 直接无缝播放
     var asAPISong: APISong {
         APISong(
             id: id,
@@ -57,14 +51,3 @@ struct DownloadedSong: Codable, Identifiable, Hashable {
     func hash(into hasher: inout Hasher) { hasher.combine(id) }
     static func == (lhs: DownloadedSong, rhs: DownloadedSong) -> Bool { lhs.id == rhs.id }
 }
-
-// MARK: - Download Status
-
-enum DownloadStatus: Equatable {
-    case notDownloaded
-    case waiting
-    case downloading(progress: Double)
-    case downloaded
-    case failed(error: String)
-}
-

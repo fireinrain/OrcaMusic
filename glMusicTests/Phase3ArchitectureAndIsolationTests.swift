@@ -1,5 +1,6 @@
 import XCTest
 import AppKit
+import SwiftUI
 import ImageIO
 @testable import glMusic
 
@@ -40,6 +41,132 @@ final class Phase3ArchitectureAndIsolationTests: XCTestCase {
 
         ThinScrollerConfigurator.shared.applyOverlayStyle(in: rootView)
         XCTAssertEqual(scrollView.scrollerStyle, .overlay)
+    }
+
+    @MainActor
+    func testThinScrollerConfiguratorInstallsSubtleScrollerOnlyOnEnabledScrollbars() {
+        XCTAssertTrue(SubtleOverlayScroller.isCompatibleWithOverlayScrollers)
+
+        let rootView = NSView(frame: NSRect(x: 0, y: 0, width: 300, height: 300))
+
+        let visibleScrollView = NSScrollView(frame: NSRect(x: 0, y: 0, width: 200, height: 200))
+        visibleScrollView.hasVerticalScroller = true
+        visibleScrollView.hasHorizontalScroller = false
+        visibleScrollView.scrollerStyle = .legacy
+        rootView.addSubview(visibleScrollView)
+
+        let hiddenIndicatorsScrollView = NSScrollView(frame: NSRect(x: 0, y: 0, width: 200, height: 200))
+        hiddenIndicatorsScrollView.hasVerticalScroller = false
+        hiddenIndicatorsScrollView.hasHorizontalScroller = false
+        rootView.addSubview(hiddenIndicatorsScrollView)
+
+        ThinScrollerConfigurator.shared.applyOverlayStyle(in: rootView)
+
+        XCTAssertEqual(visibleScrollView.scrollerStyle, .overlay)
+        XCTAssertTrue(visibleScrollView.verticalScroller is SubtleOverlayScroller)
+        XCTAssertFalse(visibleScrollView.horizontalScroller is SubtleOverlayScroller)
+
+        XCTAssertFalse(hiddenIndicatorsScrollView.verticalScroller is SubtleOverlayScroller)
+        XCTAssertFalse(hiddenIndicatorsScrollView.horizontalScroller is SubtleOverlayScroller)
+    }
+
+    @MainActor
+    func testSubtleOverlayScrollerColorBlendsWithThemeAndRespectsAppearances() throws {
+        let darkAppearance = try XCTUnwrap(NSAppearance(named: .darkAqua))
+        let lightAppearance = try XCTUnwrap(NSAppearance(named: .aqua))
+        let sakura = NSColor(AppTheme.sakura.primaryColor)
+        let ocean = NSColor(AppTheme.ocean.primaryColor)
+
+        let darkResting = SubtleOverlayScroller.resolvedKnobColor(
+            appearance: darkAppearance,
+            accentColor: sakura,
+            isHoveredOrActive: false
+        )
+        let darkHovered = SubtleOverlayScroller.resolvedKnobColor(
+            appearance: darkAppearance,
+            accentColor: sakura,
+            isHoveredOrActive: true
+        )
+        let lightResting = SubtleOverlayScroller.resolvedKnobColor(
+            appearance: lightAppearance,
+            accentColor: sakura,
+            isHoveredOrActive: false
+        )
+        let lightHovered = SubtleOverlayScroller.resolvedKnobColor(
+            appearance: lightAppearance,
+            accentColor: sakura,
+            isHoveredOrActive: true
+        )
+        let darkOcean = SubtleOverlayScroller.resolvedKnobColor(
+            appearance: darkAppearance,
+            accentColor: ocean,
+            isHoveredOrActive: false
+        )
+
+        XCTAssertLessThanOrEqual(darkResting.alphaComponent, 0.20)
+        XCTAssertLessThan(darkResting.alphaComponent, darkHovered.alphaComponent)
+        XCTAssertLessThanOrEqual(lightResting.alphaComponent, 0.20)
+        XCTAssertLessThan(lightResting.alphaComponent, lightHovered.alphaComponent)
+
+        let sakuraSRGB = try XCTUnwrap(darkResting.usingColorSpace(.sRGB))
+        let oceanSRGB = try XCTUnwrap(darkOcean.usingColorSpace(.sRGB))
+        let channelDelta = abs(sakuraSRGB.redComponent - oceanSRGB.redComponent)
+            + abs(sakuraSRGB.blueComponent - oceanSRGB.blueComponent)
+        XCTAssertGreaterThan(channelDelta, 0.08)
+    }
+
+    @MainActor
+    func testThinScrollerConfiguratorUpdatesAccentColorInPlace() throws {
+        let scrollView = NSScrollView(frame: NSRect(x: 0, y: 0, width: 220, height: 220))
+        scrollView.hasVerticalScroller = true
+        ThinScrollerConfigurator.shared.applyOverlayStyle(in: scrollView)
+
+        let initialScroller = try XCTUnwrap(scrollView.verticalScroller as? SubtleOverlayScroller)
+        let oceanNSColor = NSColor(AppTheme.ocean.primaryColor)
+        ThinScrollerConfigurator.shared.updateAccentColor(oceanNSColor, in: scrollView)
+
+        XCTAssertTrue(scrollView.verticalScroller === initialScroller)
+
+        let expected = try XCTUnwrap(oceanNSColor.usingColorSpace(.sRGB))
+        let actual = try XCTUnwrap(initialScroller.accentColor.usingColorSpace(.sRGB))
+        XCTAssertEqual(actual.redComponent, expected.redComponent, accuracy: 0.01)
+        XCTAssertEqual(actual.greenComponent, expected.greenComponent, accuracy: 0.01)
+        XCTAssertEqual(actual.blueComponent, expected.blueComponent, accuracy: 0.01)
+    }
+
+    @MainActor
+    func testSubtleOverlayScrollerRendersKnobPixelsAfterFlashScrollers() throws {
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 240, height: 240),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        let scrollView = NSScrollView(frame: NSRect(x: 0, y: 0, width: 240, height: 240))
+        scrollView.documentView = NSView(frame: NSRect(x: 0, y: 0, width: 240, height: 1600))
+        scrollView.hasVerticalScroller = true
+
+        ThinScrollerConfigurator.shared.applyOverlayStyle(in: scrollView)
+        let scroller = try XCTUnwrap(scrollView.verticalScroller as? SubtleOverlayScroller)
+
+        window.contentView = scrollView
+        scrollView.layoutSubtreeIfNeeded()
+        scrollView.tile()
+        scrollView.flashScrollers()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+
+        let rep = try XCTUnwrap(scroller.bitmapImageRepForCachingDisplay(in: scroller.bounds))
+        scroller.cacheDisplay(in: scroller.bounds, to: rep)
+
+        var renderedPixels = 0
+        for y in 0..<rep.pixelsHigh {
+            for x in 0..<rep.pixelsWide {
+                if let color = rep.colorAt(x: x, y: y), color.alphaComponent > 0.001 {
+                    renderedPixels += 1
+                }
+            }
+        }
+        XCTAssertGreaterThan(renderedPixels, 0)
     }
 
     // MARK: - 30Hz / 4Hz Visibility Gating

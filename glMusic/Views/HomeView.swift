@@ -13,10 +13,10 @@ struct HomeView: View {
     @Environment(PlayerManager.self) var player
     @Environment(ThemeManager.self) var themeManager
     @FocusState var focusedId: String?
-    @State var banners: [APIBanner] = HomeDataCache.shared.cachedData?.banners ?? []
-    @State var playlists: [APIPlaylist] = HomeDataCache.shared.cachedData?.playlists ?? []
-    @State var newSongs: [APISong] = HomeDataCache.shared.cachedData?.newSongs ?? []
-    @State var isLoading = HomeDataCache.shared.cachedData == nil
+    @State var banners: [APIBanner] = HomeDataCache.store.cached?.banners ?? []
+    @State var playlists: [APIPlaylist] = HomeDataCache.store.cached?.playlists ?? []
+    @State var newSongs: [APISong] = HomeDataCache.store.cached?.newSongs ?? []
+    @State var isLoading = HomeDataCache.store.cached == nil
     @State private var errorMsg: String?
 
     init(selection: Binding<String?>? = nil) {
@@ -197,21 +197,19 @@ struct HomeView: View {
     }
 
     private func errorView(_ msg: String) -> some View {
-        VStack(spacing: 14) {
-            Image(systemName: "wifi.slash")
-                .font(.system(size: 40))
-                .foregroundStyle(.tertiary)
-            Text(msg)
-                .font(.headline)
-                .foregroundStyle(.secondary)
-            Button("重试".localized) { Task { await loadData() } }
-                .buttonStyle(.bordered)
+        ContentStateView(
+            icon: "wifi.slash",
+            title: msg,
+            iconSize: 40,
+            minHeight: 260,
+            actionTitle: "重试".localized
+        ) {
+            Task { await loadData() }
         }
-        .frame(maxWidth: .infinity, minHeight: 260)
     }
 
     private func loadData() async {
-        if let cached = HomeDataCache.shared.cachedData, HomeDataCache.shared.isFresh {
+        if let cached = HomeDataCache.store.cached, HomeDataCache.store.isFresh {
             if banners.isEmpty {
                 banners = cached.banners
                 playlists = cached.playlists
@@ -221,9 +219,7 @@ struct HomeView: View {
             return
         }
 
-        if banners.isEmpty {
-            isLoading = true
-        }
+        if banners.isEmpty { isLoading = true }
         errorMsg = nil
         do {
             async let bannersTask = NetworkManager.shared.banner()
@@ -234,7 +230,7 @@ struct HomeView: View {
             banners = fetchedBanners
             playlists = fetchedPL
             newSongs = songs
-            HomeDataCache.shared.save(banners: fetchedBanners, playlists: fetchedPL, newSongs: songs)
+            HomeDataCache.store.save(.init(banners: fetchedBanners, playlists: fetchedPL, newSongs: songs))
         } catch {
             if banners.isEmpty {
                 errorMsg = "无法连接到 API 服务\n请确认 127.0.0.1:3000 已启动".localized

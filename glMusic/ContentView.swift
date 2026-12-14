@@ -6,18 +6,52 @@
 //
 
 import SwiftUI
+
+extension Notification.Name {
+    static let glMusicToggleSidebar = Notification.Name("com.glMusic.toggleSidebar")
+    static let glMusicOpenAudioSourceSettings = Notification.Name("com.glMusic.openAudioSourceSettings")
+}
+
+/// 侧边栏展开/收起状态持久化与切换辅助
+enum SidebarVisibilityPreference {
+    static let storageKey = "is_sidebar_collapsed"
+
+    static func load(from defaults: UserDefaults = .standard) -> NavigationSplitViewVisibility {
+        defaults.bool(forKey: storageKey) ? .detailOnly : .all
+    }
+
+    static func save(
+        _ visibility: NavigationSplitViewVisibility,
+        to defaults: UserDefaults = .standard
+    ) {
+        defaults.set(visibility == .detailOnly, forKey: storageKey)
+    }
+
+    static func toggled(_ current: NavigationSplitViewVisibility) -> NavigationSplitViewVisibility {
+        current == .detailOnly ? .all : .detailOnly
+    }
+}
+
 struct ContentView: View {
     @Environment(PlayerManager.self) private var player
     @Environment(ThemeManager.self) private var themeManager
     @Environment(LanguageManager.self) private var languageManager
+    @AppStorage(SidebarVisibilityPreference.storageKey) private var savedSidebarCollapsed = false
+    @State private var columnVisibility: NavigationSplitViewVisibility = SidebarVisibilityPreference.load()
+    @State private var titlebarMetrics = WindowTitlebarMetrics()
     @State private var selection: String? = "home"
     @State private var navigationStack: [String] = []
     @State private var isNavigatingBack = false
     @State private var updateManager = UpdateManager.shared
+    @State private var showAudioSourceSettings = false
+
+    private var isSidebarCollapsed: Bool {
+        columnVisibility == .detailOnly
+    }
 
     var body: some View {
         ZStack {
-            NavigationSplitView {
+            NavigationSplitView(columnVisibility: $columnVisibility) {
                 Sidebar(selection: $selection)
                     .toolbar(removing: .sidebarToggle)
                     .navigationSplitViewColumnWidth(220)
@@ -28,6 +62,11 @@ struct ContentView: View {
 
                     detailView
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .safeAreaInset(edge: .top, spacing: 0) {
+                            Color.clear
+                                .frame(height: isSidebarCollapsed ? titlebarMetrics.collapsedTopInset : 0)
+                                .allowsHitTesting(false)
+                        }
                         .ignoresSafeArea(.container, edges: .top)
                 }
                 .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -51,6 +90,26 @@ struct ContentView: View {
             .opacity(player.isShowingLyrics ? 0 : 1)
             .allowsHitTesting(!player.isShowingLyrics)
 
+            // 侧边栏展开/收起按钮（对齐窗口红绿灯右侧，进入全屏歌词时自动隐藏）
+            if !player.isShowingLyrics {
+                VStack(spacing: 0) {
+                    HStack(spacing: 0) {
+                        SidebarToggleButton(
+                            isCollapsed: isSidebarCollapsed,
+                            action: toggleSidebar
+                        )
+                        .padding(.leading, titlebarMetrics.toggleLeading)
+                        .padding(.top, titlebarMetrics.toggleTop)
+
+                        Spacer(minLength: 0)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .ignoresSafeArea(.container, edges: .top)
+                .zIndex(50)
+                .transition(.opacity)
+            }
+
             // 全屏动效歌词视图 (Apple Music 风格)
             if player.isShowingLyrics {
                 LyricsView(selection: $selection)
@@ -63,11 +122,34 @@ struct ContentView: View {
             keyboardShortcuts
         }
         .frame(minWidth: 1080,minHeight: 620)
-        .background(WindowToolbarAccessor(onVisibilityChanged: { visible in
-            player.isMainWindowVisible = visible
-        }))
+        .background(WindowToolbarAccessor(
+            accentColor: themeManager.accentColor,
+            scrollerRefreshKey: "\(selection ?? "")|\(isSidebarCollapsed)|\(themeManager.currentTheme.rawValue)",
+            onVisibilityChanged: { visible in
+                player.isMainWindowVisible = visible
+            },
+            onTitlebarMetricsChanged: { metrics in
+                titlebarMetrics = metrics
+            }
+        ))
         .animation(.easeInOut(duration: 0.35), value: player.isShowingLyrics)
         .animation(.easeInOut(duration: 0.25), value: selection == "personalFm")
+        .animation(.easeInOut(duration: 0.25), value: isSidebarCollapsed)
+        .onChange(of: columnVisibility) { _, newValue in
+            let collapsed = (newValue == .detailOnly)
+            if savedSidebarCollapsed != collapsed {
+                savedSidebarCollapsed = collapsed
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .glMusicToggleSidebar)) { _ in
+            toggleSidebar()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .glMusicOpenAudioSourceSettings)) { _ in
+            showAudioSourceSettings = true
+        }
+        .sheet(isPresented: $showAudioSourceSettings) {
+            AudioSourceSettingsView()
+        }
         .onChange(of: selection) { oldValue, newValue in
             player.updateTimeObserverFrequencyIfNeeded()
             guard !isNavigatingBack else { return }
@@ -95,6 +177,13 @@ struct ContentView: View {
         }
         .task {
             guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
+            // 如果启动时侧边栏处于收起状态，确保已登录用户的红心歌曲列表仍会及时加载
+            if isSidebarCollapsed && NetworkManager.shared.isLoggedIn && player.likedSongIds.isEmpty {
+                if let profile = try? await NetworkManager.shared.loginStatus(),
+                   let uid = profile.userId {
+                    await player.loadLikedSongs(uid: uid)
+                }
+            }
             // 延迟 1.5 秒启动更新检查，避免影响应用启动时的首屏渲染
             try? await Task.sleep(for: .seconds(1.5))
             await updateManager.checkForUpdates(isUserInitiated: false)
@@ -111,6 +200,13 @@ struct ContentView: View {
     }
 
     // MARK: - Navigation
+
+    private func toggleSidebar() {
+        guard !player.isShowingLyrics else { return }
+        withAnimation(.easeInOut(duration: 0.25)) {
+            columnVisibility = SidebarVisibilityPreference.toggled(columnVisibility)
+        }
+    }
 
     private func goBack() {
         isNavigatingBack = true
@@ -139,7 +235,7 @@ struct ContentView: View {
             DailyRecommendView()
         case "playlistSquare":
             PlaylistSquareView(selection: $selection)
-        case "browse":
+        case "chart":
             BrowseView(selection: $selection)
         case "radio":
             RadioView(selection: $selection)
@@ -201,27 +297,10 @@ struct ContentView: View {
     // MARK: - Keyboard Shortcuts
 
     private var keyboardShortcuts: some View {
-        Group {
-            Button("返回上一级".localized) { goBack() }
-                .keyboardShortcut("[", modifiers: [.command])
-
-            Button("播放/暂停".localized) { player.togglePlay() }
-                .keyboardShortcut(.space, modifiers: [])
-
-            Button("上一首".localized) { player.previous() }
-                .keyboardShortcut(.leftArrow, modifiers: [.command])
-
-            Button("下一首".localized) { player.next() }
-                .keyboardShortcut(.rightArrow, modifiers: [.command])
-
-            Button("调高音量".localized) { player.volume = min(1.0, player.volume + 0.05) }
-                .keyboardShortcut(.upArrow, modifiers: [.command])
-
-            Button("调低音量".localized) { player.volume = max(0.0, player.volume - 0.05) }
-                .keyboardShortcut(.downArrow, modifiers: [.command])
-        }
-        .frame(width: 0, height: 0)
-        .opacity(0)
+        Button("返回上一级".localized) { goBack() }
+            .keyboardShortcut("[", modifiers: [.command])
+            .frame(width: 0, height: 0)
+            .opacity(0)
     }
 }
 
@@ -231,5 +310,59 @@ struct ContentView: View {
         .environment(ThemeManager.shared)
         .environment(LanguageManager.shared)
         .environment(DownloadManager.shared)
+}
+
+// MARK: - Sidebar Toggle Button
+
+private struct SidebarToggleButton: View {
+    let isCollapsed: Bool
+    let action: () -> Void
+    @Environment(ThemeManager.self) private var themeManager
+    @Environment(LanguageManager.self) private var languageManager
+    @State private var isHovered = false
+
+    var body: some View {
+        let tooltip = isCollapsed ? "展开侧边栏 (⌥⌘S)".localized : "收起侧边栏 (⌥⌘S)".localized
+        let label = isCollapsed ? "展开侧边栏".localized : "收起侧边栏".localized
+
+        Button(action: action) {
+            Image(systemName: "sidebar.left")
+                .font(.system(size: 13.5, weight: isHovered ? .semibold : .medium))
+                .foregroundStyle(isHovered ? themeManager.accentColor : Color.secondary)
+                .frame(
+                    width: WindowTitlebarMetrics.toggleButtonWidth,
+                    height: WindowTitlebarMetrics.toggleButtonHeight
+                )
+                .background {
+                    if isHovered {
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(themeManager.tintColor)
+                    } else if isCollapsed {
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(.ultraThinMaterial)
+                    }
+                }
+                .overlay {
+                    if isCollapsed || isHovered {
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .stroke(
+                                isHovered
+                                    ? themeManager.accentColor.opacity(0.28)
+                                    : Color.primary.opacity(0.08),
+                                lineWidth: 0.5
+                            )
+                    }
+                }
+                .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering in
+            withAnimation(.easeInOut(duration: 0.15)) {
+                isHovered = hovering
+            }
+        }
+        .help(tooltip)
+        .accessibilityLabel(label)
+    }
 }
  

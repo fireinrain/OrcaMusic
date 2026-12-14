@@ -16,10 +16,6 @@ nonisolated struct APIPlaylistCreator: Codable, Hashable, Sendable {
     let authStatus: Int?
     let avatarDetail: APIAvatarDetail?
 
-    var displayAvatar: String? {
-        avatarUrl?.httpsURL
-    }
-
     var isOfficial: Bool {
         if userId == 1 || userId == 1463586082 { return true }
         if userType == 2 || userType == 10 { return true }
@@ -115,12 +111,11 @@ nonisolated struct NewSongWrapper: Codable, Identifiable, Sendable {
     var asAPISong: APISong? {
         guard let songItem = song else { return nil }
         if songItem.coverUrl == nil || songItem.coverUrl?.isEmpty == true, let pic = picUrl {
-            let safePic = pic.hasPrefix("http://") ? pic.replacingOccurrences(of: "http://", with: "https://") : pic
             return APISong(
                 id: songItem.id,
                 name: songItem.name,
                 artists: songItem.artists,
-                album: APIAlbumBrief(id: songItem.album?.id, name: songItem.album?.name, picUrl: safePic),
+                album: APIAlbumBrief(id: songItem.album?.id, name: songItem.album?.name, picUrl: pic.httpsURL),
                 duration: songItem.duration
             )
         }

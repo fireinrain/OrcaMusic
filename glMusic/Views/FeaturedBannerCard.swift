@@ -12,7 +12,16 @@ struct FeaturedBannerCard: View {
 
     var body: some View {
         Button {
-            triggerAction()
+            if banner.targetType == 1 {
+                isLoading = true
+                onSelect?()
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(900))
+                    isLoading = false
+                }
+            } else {
+                onSelect?()
+            }
         } label: {
             VStack(alignment: .leading, spacing: 6) {
                 if let type = banner.typeTitle, !type.isEmpty {
@@ -37,7 +46,6 @@ struct FeaturedBannerCard: View {
                             .stroke(themeManager.accentColor, lineWidth: isFocused ? 2.5 : 0)
                     )
 
-                    // 悬停时、获取焦点时或加载时的操作指示器
                     if isHovering || isFocused || isLoading {
                         badgeView
                             .padding(12)
@@ -46,9 +54,9 @@ struct FeaturedBannerCard: View {
                 }
                 .contentShape(RoundedRectangle(cornerRadius: 12))
                 .shadow(
-                    color: isFocused ? themeManager.accentColor.opacity(0.4) : .black.opacity(isHovering ? 0.22 : 0.1),
-                    radius: isFocused ? 14 : (isHovering ? 12 : 8),
-                    y: isFocused ? 2 : 4
+                    color: isFocused ? themeManager.accentColor.opacity(0.4) : .black.opacity(isHovering ? 0.2 : 0.08),
+                    radius: isFocused ? 12 : (isHovering ? 10 : 5),
+                    y: isFocused ? 2 : 3
                 )
                 .scaleEffect((isHovering || isFocused) ? 1.02 : 1.0)
             }
@@ -56,84 +64,40 @@ struct FeaturedBannerCard: View {
         .buttonStyle(.plain)
         .contentShape(Rectangle())
         .frame(width: 380)
-        .onHover { isHovered in withAnimation(.easeInOut(duration: 0.15)) { isHovering = isHovered } }
-    }
-
-    private func triggerAction() {
-        if banner.targetType == 1 {
-            isLoading = true
-            onSelect?()
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
-                isLoading = false
-            }
-        } else {
-            onSelect?()
-        }
+        .onHover { hovering in withAnimation(.easeInOut(duration: 0.15)) { isHovering = hovering } }
     }
 
     @ViewBuilder
     private var badgeView: some View {
         if isLoading {
             ZStack {
-                Circle()
-                    .fill(.ultraThinMaterial)
-                    .frame(width: 36, height: 36)
-                    .shadow(color: .black.opacity(0.3), radius: 6, y: 2)
-                ProgressView()
-                    .controlSize(.small)
+                Circle().fill(.ultraThinMaterial).frame(width: 36, height: 36).shadow(color: .black.opacity(0.3), radius: 5, y: 2)
+                ProgressView().controlSize(.small)
             }
         } else if banner.targetType == 1 {
-            // 单曲：显示主题色播放图标
             ZStack {
-                Circle()
-                    .fill(themeManager.accentColor)
-                    .frame(width: 36, height: 36)
-                    .shadow(color: .black.opacity(0.3), radius: 6, y: 3)
-                Image(systemName: "play.fill")
-                    .font(.system(size: 14))
-                    .foregroundStyle(.white)
-                    .offset(x: 1)
+                Circle().fill(themeManager.accentColor).frame(width: 36, height: 36).shadow(color: .black.opacity(0.3), radius: 5, y: 2)
+                Image(systemName: "play.fill").font(.system(size: 14)).foregroundStyle(.white).offset(x: 1)
             }
         } else if banner.targetType == 10 {
-            // 专辑
-            HStack(spacing: 5) {
-                Image(systemName: "opticaldisc")
-                Text("专辑".localized)
-            }
-            .font(.system(size: 11, weight: .semibold))
-            .foregroundStyle(.white)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .background(.ultraThinMaterial)
-            .clipShape(Capsule())
-            .shadow(color: .black.opacity(0.25), radius: 4, y: 2)
+            capsuleBadge(icon: "opticaldisc", title: "专辑".localized)
         } else if banner.targetType == 1000 {
-            // 歌单
-            HStack(spacing: 5) {
-                Image(systemName: "music.note.list")
-                Text("歌单".localized)
-            }
-            .font(.system(size: 11, weight: .semibold))
-            .foregroundStyle(.white)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .background(.ultraThinMaterial)
-            .clipShape(Capsule())
-            .shadow(color: .black.opacity(0.25), radius: 4, y: 2)
+            capsuleBadge(icon: "music.note.list", title: "歌单".localized)
         } else if banner.targetType == 3000 || banner.url?.hasPrefix("http") == true {
-            // 网页 / 活动
-            HStack(spacing: 5) {
-                Image(systemName: "safari")
-                Text("活动".localized)
-            }
-            .font(.system(size: 11, weight: .semibold))
-            .foregroundStyle(.white)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .background(.ultraThinMaterial)
-            .clipShape(Capsule())
-            .shadow(color: .black.opacity(0.25), radius: 4, y: 2)
+            capsuleBadge(icon: "safari", title: "活动".localized)
         }
     }
-}
 
+    private func capsuleBadge(icon: String, title: String) -> some View {
+        HStack(spacing: 5) {
+            Image(systemName: icon)
+            Text(title)
+        }
+        .font(.system(size: 11, weight: .semibold))
+        .foregroundStyle(.white)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(.ultraThinMaterial, in: Capsule())
+        .shadow(color: .black.opacity(0.25), radius: 4, y: 2)
+    }
+}

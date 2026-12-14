@@ -13,7 +13,6 @@ struct Sidebar: View {
     @Binding var selection: String?
     @Environment(PlayerManager.self) private var player
     @Environment(ThemeManager.self) private var themeManager
-    @Environment(LanguageManager.self) private var languageManager
     @State private var userProfile: UserProfile?
     @State private var showLogin = false
     @State private var userPlaylists: [APIPlaylist] = []  // 用户创建的歌单
@@ -100,45 +99,8 @@ struct Sidebar: View {
                     }
                 }
 
-                // MARK: - 我创建的歌单
-                if !userPlaylists.isEmpty {
-                    Section("创建的歌单".localized) {
-                        ForEach(userPlaylists) { playlist in
-                            Label {
-                                Text(playlist.name)
-                                    .lineLimit(1)
-                            } icon: {
-                                CachedAsyncCoverView(
-                                    urlString: playlist.displayCover,
-                                    placeholderIcon: "music.note.list",
-                                    targetSize: 20,
-                                    cornerRadius: 3
-                                )
-                            }
-                            .tag("playlist_\(playlist.id)")
-                        }
-                    }
-                }
-
-                // MARK: - 收藏的歌单
-                if !subscribedPlaylists.isEmpty {
-                    Section("收藏的歌单".localized) {
-                        ForEach(subscribedPlaylists) { playlist in
-                            Label {
-                                Text(playlist.name)
-                                    .lineLimit(1)
-                            } icon: {
-                                CachedAsyncCoverView(
-                                    urlString: playlist.displayCover,
-                                    placeholderIcon: "music.note.list",
-                                    targetSize: 20,
-                                    cornerRadius: 3
-                                )
-                            }
-                            .tag("playlist_\(playlist.id)")
-                        }
-                    }
-                }
+                playlistSection(title: "创建的歌单".localized, playlists: userPlaylists)
+                playlistSection(title: "收藏的歌单".localized, playlists: subscribedPlaylists)
             }
             .listStyle(.sidebar)
             .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -202,8 +164,29 @@ struct Sidebar: View {
         }
         .task { await checkLoginStatus() }
         .onChange(of: showLogin) {
-            if !showLogin {
+            if !showLogin && userProfile == nil && NetworkManager.shared.isLoggedIn {
                 Task { await checkLoginStatus() }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func playlistSection(title: String, playlists: [APIPlaylist]) -> some View {
+        if !playlists.isEmpty {
+            Section(title) {
+                ForEach(playlists) { playlist in
+                    Label {
+                        Text(playlist.name).lineLimit(1)
+                    } icon: {
+                        CachedAsyncCoverView(
+                            urlString: playlist.displayCover,
+                            placeholderIcon: "music.note.list",
+                            targetSize: 20,
+                            cornerRadius: 3
+                        )
+                    }
+                    .tag("playlist_\(playlist.id)")
+                }
             }
         }
     }
@@ -219,10 +202,11 @@ struct Sidebar: View {
             // 用户信息卡片
             userProfileCard
 
-            // 快捷工具栏（语言与主题并排对称胶囊）
+            // 快捷工具栏（语言、主题与音源设置）
             HStack(spacing: 6) {
                 LanguagePickerButton()
                 ThemePickerButton()
+                AudioSourceSettingsFooterButton()
             }
         }
         .padding(.horizontal, 10)
@@ -363,4 +347,31 @@ struct Sidebar: View {
         .environment(PlayerManager())
         .environment(ThemeManager.shared)
         .environment(LanguageManager.shared)
+}
+
+private struct AudioSourceSettingsFooterButton: View {
+    @State private var isHovered = false
+
+    var body: some View {
+        Button {
+            NotificationCenter.default.post(name: .glMusicOpenAudioSourceSettings, object: nil)
+        } label: {
+            Image(systemName: "antenna.radiowaves.left.and.right")
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+                .frame(width: 28, height: 26)
+                .background(
+                    RoundedRectangle(cornerRadius: 6)
+                        .fill(isHovered ? Color.primary.opacity(0.08) : Color.primary.opacity(0.04))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6)
+                        .stroke(Color.primary.opacity(isHovered ? 0.12 : 0.04), lineWidth: 0.5)
+                )
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+        .help("音源与试听设置 (⌘,)".localized)
+    }
 }

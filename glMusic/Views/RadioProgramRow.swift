@@ -7,8 +7,6 @@
 
 import SwiftUI
 
-// MARK: - Radio Program Row
-
 struct RadioProgramRow: View {
     let program: APIDJProgram
     let index: Int
@@ -19,17 +17,16 @@ struct RadioProgramRow: View {
     @State private var isHovered = false
 
     var body: some View {
+        let song = program.asAPISong
+
         HStack(spacing: 0) {
-            // 序号 / 播放动效
             ZStack {
                 if isPlaying {
                     Image(systemName: "speaker.wave.3.fill")
                         .font(.system(size: 12))
                         .foregroundStyle(.pink)
                 } else if isHovered {
-                    Button {
-                        onPlay?()
-                    } label: {
+                    Button { onPlay?() } label: {
                         Image(systemName: "play.fill")
                             .font(.system(size: 12))
                             .foregroundStyle(.pink)
@@ -43,7 +40,6 @@ struct RadioProgramRow: View {
             }
             .frame(width: 36, alignment: .center)
 
-            // 节目封面与名称
             HStack(spacing: 12) {
                 CachedAsyncCoverView(
                     urlString: program.displayCover ?? program.coverUrl?.httpsURL,
@@ -59,7 +55,6 @@ struct RadioProgramRow: View {
                         .font(.system(size: 13, weight: isPlaying ? .semibold : .regular))
                         .foregroundStyle(isPlaying ? .pink : .primary)
                         .lineLimit(1)
-
                     if let host = program.djHost?.nickname {
                         Text(host)
                             .font(.system(size: 11))
@@ -71,35 +66,31 @@ struct RadioProgramRow: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.trailing, 16)
 
-            // 收听量
             Text(program.displayListenerCount)
                 .font(.system(size: 12))
                 .foregroundStyle(.secondary)
                 .frame(width: 120, alignment: .leading)
 
-            // 时长
             Text(program.durationText)
                 .font(.system(size: 12, design: .monospaced))
                 .foregroundStyle(.secondary)
                 .frame(width: 70, alignment: .trailing)
 
-            // 快捷操作 (下载 + 喜欢)
             HStack(spacing: 10) {
-                if let song = program.asAPISong {
+                if let song {
                     let isDownloadActive = DownloadManager.shared.isDownloaded(song.id)
                         || DownloadManager.shared.isDownloading(song.id)
                     DownloadButton(song: song)
                         .opacity(isHovered || isDownloadActive ? 1.0 : 0.0)
 
-                    Button {
-                        player.toggleLike(for: song)
-                    } label: {
-                        Image(systemName: player.isLiked(song.id) ? "heart.fill" : "heart")
+                    let liked = player.isLiked(song.id)
+                    Button { player.toggleLike(for: song) } label: {
+                        Image(systemName: liked ? "heart.fill" : "heart")
                             .font(.system(size: 13))
-                            .foregroundStyle(player.isLiked(song.id) ? .pink : .secondary)
+                            .foregroundStyle(liked ? .pink : .secondary)
                     }
                     .buttonStyle(.plain)
-                    .opacity(isHovered || player.isLiked(song.id) ? 1.0 : 0.0)
+                    .opacity(isHovered || liked ? 1.0 : 0.0)
                 }
             }
             .frame(width: 60, alignment: .trailing)
@@ -112,61 +103,16 @@ struct RadioProgramRow: View {
                 .padding(.horizontal, 16)
         )
         .contentShape(Rectangle())
-        .onHover { hovering in
-            if isHovered != hovering {
-                isHovered = hovering
-            }
-        }
+        .onHover { if isHovered != $0 { isHovered = $0 } }
         .contextMenu {
-            if let song = program.asAPISong {
-                Button {
-                    player.play(song)
-                } label: {
-                    Label("立即播放".localized, systemImage: "play.fill")
-                }
-
-                Button {
-                    player.playNext(song)
-                } label: {
-                    Label("下一首播放".localized, systemImage: "text.insert")
-                }
-
-                Button {
-                    player.addToPlaylist(song)
-                } label: {
-                    Label("添加到待播列表".localized, systemImage: "text.badge.plus")
-                }
-
-                Divider()
-
-                if DownloadManager.shared.isDownloaded(song.id) {
-                    Button {
-                        DownloadManager.shared.revealInFinder(song.id)
-                    } label: {
-                        Label("在访达中显示".localized, systemImage: "folder")
-                    }
-
-                    Button(role: .destructive) {
-                        DownloadManager.shared.deleteDownload(song.id)
-                    } label: {
-                        Label("删除已下载文件".localized, systemImage: "trash")
-                    }
-                } else {
-                    Button {
-                        DownloadManager.shared.downloadSong(song)
-                    } label: {
-                        Label("下载节目".localized, systemImage: "arrow.down.circle")
-                    }
-                }
-
-                Divider()
-
-                Button {
-                    player.toggleLike(for: song)
-                } label: {
-                    Label((player.isLiked(song.id) ? "取消喜欢" : "喜欢此节目").localized,
-                          systemImage: player.isLiked(song.id) ? "heart.slash" : "heart")
-                }
+            if let song {
+                SongContextMenuContent(
+                    song: song,
+                    includeAddToPlaylist: false,
+                    addToQueueLabel: "添加到待播列表",
+                    downloadLabel: "下载节目",
+                    likeLabel: "喜欢此节目"
+                )
             }
         }
     }

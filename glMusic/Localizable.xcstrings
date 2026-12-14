@@ -72,7 +72,13 @@
         }
       }
     },
+    "{baseURL}?types=url&id={id}&br={quality}" : {
+
+    },
     "#" : {
+
+    },
+    "#%lld" : {
 
     },
     "%@ (%@ / %@)" : {
@@ -730,6 +736,9 @@
         }
       }
     },
+    "下载文件损坏或大小校验不匹配" : {
+
+    },
     "下载更新失败" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -752,6 +761,12 @@
           }
         }
       }
+    },
+    "下载服务器网关超时或网络异常，请重试" : {
+
+    },
+    "下载服务器连接超时 (504)，请重试" : {
+
     },
     "下载歌曲" : {
       "extractionState" : "stale",
@@ -2513,6 +2528,9 @@
         }
       }
     },
+    "在线流媒体缓存：%@" : {
+
+    },
     "在访达中显示" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -2900,6 +2918,52 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "置左"
+          }
+        }
+      }
+    },
+    "展开侧边栏" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show Sidebar"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "展开侧边栏"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "展開側邊欄"
+          }
+        }
+      }
+    },
+    "展开侧边栏 (⌥⌘S)" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show Sidebar (⌥⌘S)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "展开侧边栏 (⌥⌘S)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "展開側邊欄 (⌥⌘S)"
           }
         }
       }
@@ -4099,6 +4163,52 @@
         }
       }
     },
+    "收起侧边栏" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hide Sidebar"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "收起侧边栏"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "收起側邊欄"
+          }
+        }
+      }
+    },
+    "收起侧边栏 (⌥⌘S)" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hide Sidebar (⌥⌘S)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "收起侧边栏 (⌥⌘S)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "收起側邊欄 (⌥⌘S)"
+          }
+        }
+      }
+    },
     "放大" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -4656,6 +4766,9 @@
           }
         }
       }
+    },
+    "服务器响应错误 (HTTP %d)" : {
+
     },
     "期节目" : {
       "extractionState" : "stale",

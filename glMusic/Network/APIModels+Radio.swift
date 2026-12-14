@@ -118,8 +118,10 @@ nonisolated struct APIDJProgram: Codable, Identifiable, Hashable, Sendable {
     }
 
     var durationText: String {
-        let totalSeconds = (duration ?? 0) / 1000
-        return String(format: "%d:%02d", totalSeconds / 60, totalSeconds % 60)
+        let totalSeconds = max(0, (duration ?? 0) / 1000)
+        let m = totalSeconds / 60
+        let s = totalSeconds % 60
+        return s < 10 ? "\(m):0\(s)" : "\(m):\(s)"
     }
 
     func hash(into hasher: inout Hasher) { hasher.combine(id) }
@@ -138,10 +140,6 @@ nonisolated struct APIDJRadioBrief: Codable, Identifiable, Hashable, Sendable {
     let id: Int?
     let name: String?
     let picUrl: String?
-
-    var displayCover: String? {
-        picUrl?.httpsURL
-    }
 }
 
 nonisolated struct DJBannerResponse: Codable, Sendable {

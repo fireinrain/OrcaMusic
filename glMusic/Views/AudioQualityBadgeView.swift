@@ -38,7 +38,12 @@ struct AudioQualityBadgeView: View {
         .buttonStyle(.plain)
         .onHover { isHovering = $0 }
         .popover(isPresented: $showQualityPopover, arrowEdge: .bottom) {
-            AudioQualityPopoverView(spec: activeSpec)
+            AudioQualityPopoverView(spec: activeSpec) {
+                showQualityPopover = false
+                DispatchQueue.main.async {
+                    NotificationCenter.default.post(name: .glMusicOpenAudioSourceSettings, object: nil)
+                }
+            }
         }
         .help("点击查看音频详细规格与切换音质".localized)
     }
@@ -47,11 +52,16 @@ struct AudioQualityBadgeView: View {
 
     @ViewBuilder
     private var badgePill: some View {
-        let isHiRes = activeSpec.isHiRes || player.soundQuality.isHiRes
-        let isLossless = activeSpec.isLossless || player.soundQuality.isLossless
+        let isTrial = activeSpec.isTrial
+        let isHiRes = !isTrial && (activeSpec.isHiRes || player.soundQuality.isHiRes)
+        let isLossless = !isTrial && (activeSpec.isLossless || player.soundQuality.isLossless)
 
         HStack(spacing: compact ? 3 : 5) {
-            if isHiRes {
+            if isTrial {
+                Image(systemName: "clock.badge.exclamationmark")
+                    .font(.system(size: compact ? 8 : 10, weight: .semibold))
+                    .foregroundStyle(Color.orange)
+            } else if isHiRes {
                 Image(systemName: "sparkles")
                     .font(.system(size: compact ? 8 : 10, weight: .bold))
                     .foregroundStyle(
@@ -70,16 +80,27 @@ struct AudioQualityBadgeView: View {
                     .foregroundStyle(.white.opacity(0.9))
             }
 
-            Text(isHiRes ? "Hi-Res" : (isLossless ? "无损".localized : (activeSpec.bitrate >= 300000 ? "320K" : "128K")))
+            Text(
+                isTrial ? "试听 30s".localized :
+                    (isHiRes ? "Hi-Res" : (isLossless ? "无损".localized : (activeSpec.bitrate >= 300000 ? "320K" : "128K")))
+            )
                 .font(.system(size: compact ? 9 : 11, weight: .heavy, design: .rounded))
                 .foregroundStyle(
-                    isHiRes ? Color(red: 1.0, green: 0.88, blue: 0.52) : (isLossless ? .white : .secondary)
+                    isTrial ? Color.orange :
+                        (isHiRes ? Color(red: 1.0, green: 0.88, blue: 0.52) : (isLossless ? .white : .secondary))
                 )
         }
         .padding(.horizontal, compact ? 6 : 8)
         .padding(.vertical, compact ? 2 : 3.5)
         .background {
-            if isHiRes {
+            if isTrial {
+                Capsule()
+                    .fill(Color.orange.opacity(0.16))
+                    .overlay(
+                        Capsule()
+                            .stroke(Color.orange.opacity(isHovering ? 0.65 : 0.4), lineWidth: 0.8)
+                    )
+            } else if isHiRes {
                 Capsule()
                     .fill(
                         LinearGradient(
@@ -131,6 +152,7 @@ struct AudioQualityBadgeView: View {
 
 private struct AudioQualityPopoverView: View {
     let spec: AudioQualitySpec
+    var onOpenSourceSettings: (() -> Void)?
     @Environment(PlayerManager.self) private var player
     @Environment(ThemeManager.self) private var themeManager
 
@@ -181,6 +203,9 @@ private struct AudioQualityPopoverView: View {
 
             // Specs Card
             VStack(spacing: 6) {
+                if let sourceName = spec.sourceName, !sourceName.isEmpty {
+                    specRow(label: "音频来源".localized, value: sourceName)
+                }
                 specRow(label: "音频编码格式".localized, value: spec.format.uppercased())
                 specRow(label: "声音采样率".localized, value: spec.formattedSampleRate)
                 specRow(label: "量化位深".localized, value: spec.formattedBitDepth)
@@ -194,22 +219,45 @@ private struct AudioQualityPopoverView: View {
 
             // Audiophile Advice Note
             HStack(alignment: .top, spacing: 8) {
-                Image(systemName: spec.isHiRes ? "headphones" : "info.circle")
+                Image(systemName: spec.isTrial ? "exclamationmark.triangle.fill" : (spec.isHiRes ? "headphones" : "info.circle"))
                     .font(.system(size: 12))
-                    .foregroundStyle(spec.isHiRes ? Color.orange : .secondary)
+                    .foregroundStyle(spec.isTrial ? Color.orange : (spec.isHiRes ? Color.orange : .secondary))
 
                 Text(
-                    spec.isHiRes
+                    spec.isTrial
+                    ? "当前仅获取到官方 30s 试听片段（已跳过磁盘缓存）。可登录 VIP 账号或在音源设置中配置可用音源。".localized
+                    : (spec.isHiRes
                     ? "Hi-Res 音轨保留了完整的母带声音动态与空气感。推荐搭配支持高解析度输出的外接 DAC 解码器或耳放聆听。".localized
                     : (spec.isLossless
                        ? "无损音轨采用 FLAC 无损压缩，完整还原录音室原始母带声效，无任何听觉信息丢失。".localized
-                       : "压缩音轨兼顾了极速缓冲与清晰音质，适合移动网络或日常轻度聆听。".localized)
+                       : "压缩音轨兼顾了极速缓冲与清晰音质，适合移动网络或日常轻度聆听。".localized))
                 )
                 .font(.system(size: 11))
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             }
             .padding(.horizontal, 4)
+
+            if let onOpenSourceSettings {
+                Button {
+                    onOpenSourceSettings()
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "antenna.radiowaves.left.and.right")
+                            .font(.system(size: 11))
+                        Text("管理音源与缓存设置...".localized)
+                            .font(.system(size: 11.5, weight: .medium))
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 10))
+                            .foregroundStyle(.tertiary)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
+                }
+                .buttonStyle(.plain)
+            }
 
             Divider()
 

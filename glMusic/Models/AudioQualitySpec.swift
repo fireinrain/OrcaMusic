@@ -16,6 +16,8 @@ public nonisolated struct AudioQualitySpec: Equatable, Sendable, Codable {
     public var sampleRate: Int      // e.g. 44100, 48000, 96000, 192000
     public var bitDepth: Int        // e.g. 16, 24
     public var size: Int64          // 文件体积 (bytes)
+    public var isTrial: Bool        // 是否为 30s/45s 试听片段
+    public var sourceName: String?  // 实际音频来源标识（如 "网易云官方" / "GD音乐台" / 自定义音源名）
 
     public init(
         level: String = "exhigh",
@@ -23,7 +25,9 @@ public nonisolated struct AudioQualitySpec: Equatable, Sendable, Codable {
         bitrate: Int = 320000,
         sampleRate: Int = 44100,
         bitDepth: Int = 16,
-        size: Int64 = 0
+        size: Int64 = 0,
+        isTrial: Bool = false,
+        sourceName: String? = nil
     ) {
         self.level = level
         self.format = format
@@ -31,6 +35,24 @@ public nonisolated struct AudioQualitySpec: Equatable, Sendable, Codable {
         self.sampleRate = sampleRate
         self.bitDepth = bitDepth
         self.size = size
+        self.isTrial = isTrial
+        self.sourceName = sourceName
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case level, format, bitrate, sampleRate, bitDepth, size, isTrial, sourceName
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.level = try container.decode(String.self, forKey: .level)
+        self.format = try container.decode(String.self, forKey: .format)
+        self.bitrate = try container.decode(Int.self, forKey: .bitrate)
+        self.sampleRate = try container.decode(Int.self, forKey: .sampleRate)
+        self.bitDepth = try container.decode(Int.self, forKey: .bitDepth)
+        self.size = try container.decode(Int64.self, forKey: .size)
+        self.isTrial = try container.decodeIfPresent(Bool.self, forKey: .isTrial) ?? false
+        self.sourceName = try container.decodeIfPresent(String.self, forKey: .sourceName)
     }
 
     public var isHiRes: Bool {
@@ -131,5 +153,17 @@ extension SoundQualityType: @retroactive Identifiable {
 
     public var isLossless: Bool {
         return self == .lossless || self == .hires || self == .jymaster
+    }
+
+    public var displayName: String {
+        switch self {
+        case .standard: return "标准 (128K)".localized
+        case .exhigh:   return "极高 (320K)".localized
+        case .lossless: return "无损 (FLAC)".localized
+        case .hires:    return "Hi-Res".localized
+        case .jyeffect: return "高清环绕声".localized
+        case .sky:      return "沉浸环绕声".localized
+        case .jymaster: return "超清母带".localized
+        }
     }
 }

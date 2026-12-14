@@ -68,7 +68,7 @@ final class APICacheTests: XCTestCase {
             .appendingPathComponent("apicache_phase2_\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: tempDir) }
 
-        let cache = APICache(diskCacheDirectory: tempDir, maxDiskBytes: 500)
+        let cache = APICache(diskCacheDirectory: tempDir, maxDiskBytes: 250)
 
         let payload1 = TestPayload(id: 1, title: String(repeating: "a", count: 80))
         let payload2 = TestPayload(id: 2, title: String(repeating: "b", count: 80))

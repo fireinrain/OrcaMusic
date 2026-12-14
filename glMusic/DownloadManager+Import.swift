@@ -281,12 +281,4 @@ extension DownloadManager {
         let safePositive = positive == 0 ? 1 : positive
         return -safePositive
     }
-
-    func collectAudioFiles(from urls: [URL]) -> [URL] {
-        Self.collectAudioFiles(from: urls)
-    }
-
-    func generateLocalSongId(for filename: String) -> Int {
-        Self.generateLocalSongId(for: filename)
-    }
 }

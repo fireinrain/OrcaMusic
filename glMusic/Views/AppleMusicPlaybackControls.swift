@@ -18,7 +18,6 @@ enum PlaybackControlDirection {
 /// - 鼠标按下时：产生物理按压微缩进（0.88x）与通透度变化
 /// - 鼠标释放时：由 Apple 弹性弹簧物理引擎（response: 0.25, dampingFraction: 0.65）平滑回弹
 struct AppleMusicPlaybackButtonStyle: ButtonStyle {
-    var direction: PlaybackControlDirection = .center
     var scaleAmount: CGFloat = 0.88
 
     func makeBody(configuration: Configuration) -> some View {
@@ -127,7 +126,7 @@ struct AppleMusicPlaybackButton<S: ShapeStyle>: View {
         } label: {
             buttonContent
         }
-        .buttonStyle(AppleMusicPlaybackButtonStyle(direction: direction))
+        .buttonStyle(AppleMusicPlaybackButtonStyle())
         .onHover { hovering in
             isHovering = hovering
         }

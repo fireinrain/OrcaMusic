@@ -9,66 +9,155 @@ import Foundation
 import CryptoKit
 import os
 
-// MARK: - API Cache Layer (L1 内存 + L2 磁盘二级缓存体系，支持 SHA-256 防冲突与容量限制)
+// MARK: - Shared Fast SHA-256 Hex & App Storage Paths
 
-private nonisolated struct APICacheDiskEntry: Codable, Sendable {
+nonisolated enum FastHash {
+    private static let hexDigits: [UInt8] = Array("0123456789abcdef".utf8)
+
+    /// 零 String(format:) 查表法计算 SHA-256 十六进制字符串（比 String(format: "%02x") 快 ~25x）
+    static func sha256Hex(of string: String) -> String {
+        sha256Hex(of: SHA256.hash(data: Data(string.utf8)))
+    }
+
+    static func sha256Hex(of digest: SHA256Digest) -> String {
+        var bytes = [UInt8](repeating: 0, count: 64)
+        var i = 0
+        for byte in digest {
+            bytes[i] = hexDigits[Int(byte >> 4)]
+            bytes[i + 1] = hexDigits[Int(byte & 0x0F)]
+            i += 2
+        }
+        return String(decoding: bytes, as: UTF8.self)
+    }
+}
+
+nonisolated enum AppPaths {
+    static let isRunningTests = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+    static let isPreview = ProcessInfo.processInfo.environment["XCODE_RUNNING_FOR_PREVIEWS"] == "1"
+
+    static func cacheSubdirectory(_ name: String) -> URL {
+        baseDirectory(for: .cachesDirectory).appendingPathComponent(name, isDirectory: true)
+    }
+
+    static func appSupportFile(_ name: String) -> URL {
+        let dir: URL
+        if isRunningTests {
+            dir = testBaseDirectory
+        } else {
+            dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+                .appendingPathComponent("glMusic", isDirectory: true)
+        }
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.appendingPathComponent(name)
+    }
+
+    static func baseDirectory(for directory: FileManager.SearchPathDirectory) -> URL {
+        if isRunningTests { return testBaseDirectory }
+        return FileManager.default.urls(for: directory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+    }
+
+    private static var testBaseDirectory: URL {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("glMusic_tests_\(ProcessInfo.processInfo.processIdentifier)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+}
+
+// MARK: - API Cache Layer (L1 内存 + L2 紧凑二进制头磁盘缓存，消除双重 JSON+Base64 序列化)
+
+private nonisolated struct LegacyAPICacheDiskEntry: Decodable {
     let rawData: Data
     let expiration: Date
 }
 
 nonisolated final class APICacheDiskStore: @unchecked Sendable {
+    private static let binaryMagic: [UInt8] = [0x47, 0x4C, 0x43, 0x31] // "GLC1"
+    private static let headerSize = 12 // 4 bytes magic + 8 bytes IEEE754 expiration timestamp
+
     let diskCacheDirectory: URL
     let maxDiskBytes: Int64
-    private let diskQueue = DispatchQueue(label: "com.glmusic.apicache.disk", qos: .utility)
+    private let diskQueue = DispatchQueue(label: "com.glmusic.apicache.disk", qos: .userInitiated)
+    private let fileManager = FileManager()
+    private let encoder = JSONEncoder()
+    private let decoder = JSONDecoder()
 
     init(diskCacheDirectory: URL, maxDiskBytes: Int64) {
         self.diskCacheDirectory = diskCacheDirectory
         self.maxDiskBytes = maxDiskBytes
         diskQueue.sync {
-            let fm = FileManager()
-            if !fm.fileExists(atPath: diskCacheDirectory.path) {
-                try? fm.createDirectory(at: diskCacheDirectory, withIntermediateDirectories: true)
+            if !fileManager.fileExists(atPath: diskCacheDirectory.path) {
+                try? fileManager.createDirectory(at: diskCacheDirectory, withIntermediateDirectories: true)
             }
         }
     }
 
     func fileURL(for key: String) -> URL {
-        let hash = SHA256.hash(data: Data(key.utf8))
-        let hex = hash.map { String(format: "%02x", $0) }.joined()
-        return diskCacheDirectory.appendingPathComponent("\(hex).cache")
+        diskCacheDirectory.appendingPathComponent("\(FastHash.sha256Hex(of: key)).cache")
     }
 
-    func readEntry(forKey key: String) async -> (rawData: Data, expiration: Date)? {
+    func readAndDecode<T: Decodable & Sendable>(forKey key: String) async -> (value: T, expiration: Date)? {
         let targetURL = fileURL(for: key)
         return await withCheckedContinuation { continuation in
-            diskQueue.async {
-                let fm = FileManager()
-                guard fm.fileExists(atPath: targetURL.path),
-                      let fileData = try? Data(contentsOf: targetURL),
-                      let entry = try? JSONDecoder().decode(APICacheDiskEntry.self, from: fileData) else {
+            diskQueue.async { [self] in
+                guard let fileData = try? Data(contentsOf: targetURL) else {
                     continuation.resume(returning: nil)
                     return
                 }
-                if Date() < entry.expiration {
-                    try? fm.setAttributes(
-                        [.modificationDate: Date()],
-                        ofItemAtPath: targetURL.path
-                    )
-                    continuation.resume(returning: (entry.rawData, entry.expiration))
+
+                let rawData: Data
+                let expiration: Date
+
+                if fileData.count >= Self.headerSize,
+                   fileData[0] == Self.binaryMagic[0],
+                   fileData[1] == Self.binaryMagic[1],
+                   fileData[2] == Self.binaryMagic[2],
+                   fileData[3] == Self.binaryMagic[3] {
+                    var bits: UInt64 = 0
+                    _ = withUnsafeMutableBytes(of: &bits) { dst in
+                        fileData.copyBytes(to: dst, from: 4..<12)
+                    }
+                    expiration = Date(timeIntervalSinceReferenceDate: Double(bitPattern: UInt64(littleEndian: bits)))
+                    rawData = fileData[Self.headerSize...]
+                } else if let legacy = try? decoder.decode(LegacyAPICacheDiskEntry.self, from: fileData) {
+                    expiration = legacy.expiration
+                    rawData = legacy.rawData
                 } else {
-                    try? fm.removeItem(at: targetURL)
                     continuation.resume(returning: nil)
+                    return
                 }
+
+                let now = Date()
+                guard now < expiration else {
+                    try? fileManager.removeItem(at: targetURL)
+                    continuation.resume(returning: nil)
+                    return
+                }
+
+                guard let decoded = try? decoder.decode(T.self, from: rawData) else {
+                    continuation.resume(returning: nil)
+                    return
+                }
+
+                try? fileManager.setAttributes([.modificationDate: now], ofItemAtPath: targetURL.path)
+                continuation.resume(returning: (decoded, expiration))
             }
         }
     }
 
-    func writeEntry(rawData: Data, expiration: Date, forKey key: String) {
+    func encodeAndWrite<T: Encodable & Sendable>(_ value: T, expiration: Date, forKey key: String) {
         let targetURL = fileURL(for: key)
-        diskQueue.async {
+        diskQueue.async { [self] in
             do {
-                let entryData = try JSONEncoder().encode(APICacheDiskEntry(rawData: rawData, expiration: expiration))
-                try entryData.write(to: targetURL, options: .atomic)
+                let payload = try encoder.encode(value)
+                var blob = Data(capacity: Self.headerSize + payload.count)
+                blob.append(contentsOf: Self.binaryMagic)
+                var leBits = expiration.timeIntervalSinceReferenceDate.bitPattern.littleEndian
+                withUnsafeBytes(of: &leBits) { blob.append(contentsOf: $0) }
+                blob.append(payload)
+                // 所有磁盘读写均串行执行于 diskQueue，无需 .atomic 临时文件+rename 系统调用开销
+                try blob.write(to: targetURL)
             } catch {
                 AppLogger.cache.error("APICache 磁盘写入失败 (key=\(key, privacy: .private)): \(error.localizedDescription, privacy: .public)")
             }
@@ -77,21 +166,17 @@ nonisolated final class APICacheDiskStore: @unchecked Sendable {
 
     func removeEntry(forKey key: String) {
         let targetURL = fileURL(for: key)
-        diskQueue.async {
-            try? FileManager().removeItem(at: targetURL)
+        diskQueue.async { [self] in
+            try? fileManager.removeItem(at: targetURL)
         }
     }
 
     func removeAllEntries() {
         let dir = diskCacheDirectory
-        diskQueue.async {
-            let fm = FileManager()
-            if let files = try? fm.contentsOfDirectory(
-                at: dir,
-                includingPropertiesForKeys: nil
-            ) {
+        diskQueue.async { [self] in
+            if let files = try? fileManager.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) {
                 for fileURL in files {
-                    try? fm.removeItem(at: fileURL)
+                    try? fileManager.removeItem(at: fileURL)
                 }
             }
         }
@@ -99,44 +184,39 @@ nonisolated final class APICacheDiskStore: @unchecked Sendable {
 
     func waitForPendingOperations() async {
         await withCheckedContinuation { continuation in
-            diskQueue.async {
-                continuation.resume()
-            }
+            diskQueue.async { continuation.resume() }
         }
     }
 
     func trimIfNeeded() {
         let dir = diskCacheDirectory
         let maxBytes = maxDiskBytes
-        diskQueue.async {
-            let fm = FileManager()
-            guard let files = try? fm.contentsOfDirectory(
+        diskQueue.async { [self] in
+            let resourceKeys: [URLResourceKey] = [.fileSizeKey, .contentModificationDateKey]
+            let keySet = Set(resourceKeys)
+            guard let files = try? fileManager.contentsOfDirectory(
                 at: dir,
-                includingPropertiesForKeys: [.fileSizeKey, .contentModificationDateKey]
+                includingPropertiesForKeys: resourceKeys
             ) else { return }
 
             var totalSize: Int64 = 0
             var fileItems: [(url: URL, size: Int64, date: Date)] = []
+            fileItems.reserveCapacity(files.count)
 
-            for file in files {
-                guard file.pathExtension == "cache",
-                      let values = try? file.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey]) else {
-                    continue
-                }
+            for file in files where file.pathExtension == "cache" {
+                guard let values = try? file.resourceValues(forKeys: keySet) else { continue }
                 let size = Int64(values.fileSize ?? 0)
-                let date = values.contentModificationDate ?? Date.distantPast
                 totalSize += size
-                fileItems.append((file, size, date))
+                fileItems.append((file, size, values.contentModificationDate ?? .distantPast))
             }
 
             if totalSize > maxBytes {
-                let sorted = fileItems.sorted(by: { $0.date < $1.date })
+                fileItems.sort { $0.date < $1.date }
                 var currentSize = totalSize
                 let targetSize = Int64(Double(maxBytes) * 0.75)
-
-                for item in sorted {
+                for item in fileItems {
                     if currentSize <= targetSize { break }
-                    try? fm.removeItem(at: item.url)
+                    try? fileManager.removeItem(at: item.url)
                     currentSize -= item.size
                 }
             }
@@ -156,10 +236,9 @@ actor APICache {
         }
     }
 
-    /// L1 内存缓存：使用带容量限制与系统内存压力自动释放机制的 NSCache
     private let memoryCache: NSCache<NSString, CacheEntryBox> = {
         let cache = NSCache<NSString, CacheEntryBox>()
-        cache.countLimit = 500 // 限制最大缓存条目数，防止无上限膨胀
+        cache.countLimit = 500
         return cache
     }()
 
@@ -170,27 +249,19 @@ actor APICache {
     private var inFlightFetches: [String: (id: UUID, task: Task<CacheEntryBox, any Error>)] = [:]
 
     private init() {
-        let dir: URL
-        if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil {
-            dir = FileManager.default.temporaryDirectory
-                .appendingPathComponent("glMusic_tests_\(ProcessInfo.processInfo.processIdentifier)", isDirectory: true)
-                .appendingPathComponent("APICache", isDirectory: true)
-        } else {
-            let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first!
-            dir = caches.appendingPathComponent("APICache", isDirectory: true)
-        }
-        self.diskStore = APICacheDiskStore(diskCacheDirectory: dir, maxDiskBytes: 150 * 1024 * 1024)
+        self.diskStore = APICacheDiskStore(
+            diskCacheDirectory: AppPaths.cacheSubdirectory("APICache"),
+            maxDiskBytes: 150 * 1024 * 1024
+        )
     }
 
-    /// 仅供隔离单元测试使用的自定义目录构造器
     init(diskCacheDirectory: URL, maxDiskBytes: Int64 = 150 * 1024 * 1024) {
         self.diskStore = APICacheDiskStore(diskCacheDirectory: diskCacheDirectory, maxDiskBytes: maxDiskBytes)
     }
 
-    func get<T: Decodable>(_ key: String) async -> T? {
+    func get<T: Decodable & Sendable>(_ key: String) async -> T? {
         let nsKey = key as NSString
 
-        // 1. 优先从 L1 内存缓存命中
         if let entry = memoryCache.object(forKey: nsKey) {
             if Date() < entry.expiration {
                 return entry.data as? T
@@ -202,46 +273,33 @@ actor APICache {
             }
         }
 
-        // 2. 脱离 actor 在串行后台 diskStore 查询 L2 磁盘缓存，防止阻塞并发调用方
         let capturedClearGen = clearGeneration
         let capturedKeyGen = keyGenerations[key] ?? 0
 
-        guard let diskEntry = await diskStore.readEntry(forKey: key) else {
+        // 在后台串行 diskQueue 完成磁盘读与 JSON 解码，不阻塞 APICache actor
+        guard let diskEntry: (value: T, expiration: Date) = await diskStore.readAndDecode(forKey: key) else {
             return nil
         }
 
-        // 若磁盘读取期间发生了 clearAll / remove / 新写入，拒绝回填陈旧磁盘数据
         guard clearGeneration == capturedClearGen,
               (keyGenerations[key] ?? 0) == capturedKeyGen,
-              Date() < diskEntry.expiration,
-              let decoded = try? JSONDecoder().decode(T.self, from: diskEntry.rawData) else {
+              Date() < diskEntry.expiration else {
             return nil
         }
 
-        memoryCache.setObject(
-            CacheEntryBox(data: decoded, expiration: diskEntry.expiration),
-            forKey: nsKey
-        )
-        return decoded
+        memoryCache.setObject(CacheEntryBox(data: diskEntry.value, expiration: diskEntry.expiration), forKey: nsKey)
+        return diskEntry.value
     }
 
-    func set<T: Encodable>(_ key: String, value: T, ttl: TimeInterval) {
+    func set<T: Encodable & Sendable>(_ key: String, value: T, ttl: TimeInterval) {
         let expiration = Date().addingTimeInterval(ttl)
-        let nsKey = key as NSString
-
-        // 1. 写入 L1 内存
-        memoryCache.setObject(CacheEntryBox(data: value, expiration: expiration), forKey: nsKey)
-
-        // 2. 序列化数据并在串行 diskStore 顺序写入 L2 磁盘（确保与 remove / clearAll 严格保序）
+        memoryCache.setObject(CacheEntryBox(data: value, expiration: expiration), forKey: key as NSString)
         keyGenerations[key] = (keyGenerations[key] ?? 0) &+ 1
-        if let rawData = try? JSONEncoder().encode(value) {
-            diskStore.writeEntry(rawData: rawData, expiration: expiration, forKey: key)
-        }
-
+        // 将 JSON 编码与写盘一并卸载到串行 diskQueue，零阻塞 actor
+        diskStore.encodeAndWrite(value, expiration: expiration, forKey: key)
         trimDiskCacheIfNeeded()
     }
 
-    /// 合并并发同 key 请求的单飞缓存读取/拉取入口
     func getOrFetch<T: Codable & Sendable>(
         _ key: String,
         ttl: TimeInterval,
@@ -262,8 +320,7 @@ actor APICache {
 
         let requestId = UUID()
         let task = Task<CacheEntryBox, any Error> {
-            let fetched = try await fetch()
-            return CacheEntryBox(data: fetched, expiration: .distantFuture)
+            CacheEntryBox(data: try await fetch(), expiration: .distantFuture)
         }
         inFlightFetches[key] = (id: requestId, task: task)
 
@@ -301,7 +358,6 @@ actor APICache {
         diskStore.removeAllEntries()
     }
 
-    /// 清除 L1 内存缓存以验证冷启动时的 L2 磁盘恢复能力
     func clearMemoryCacheOnly() {
         memoryCache.removeAllObjects()
     }
@@ -310,11 +366,10 @@ actor APICache {
         await diskStore.waitForPendingOperations()
     }
 
-    /// 定期 LRU 淘汰：超过配额时，在串行 diskQueue 上自动清理最早修改的缓存文件至安全水位
     func trimDiskCacheIfNeeded(force: Bool = false) {
         let now = Date()
         if !force {
-            guard now.timeIntervalSince(lastTrimTime) > 300 else { return } // 最多每 5 分钟触发一次
+            guard now.timeIntervalSince(lastTrimTime) > 300 else { return }
         }
         lastTrimTime = now
         diskStore.trimIfNeeded()

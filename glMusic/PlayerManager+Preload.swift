@@ -12,8 +12,6 @@ import NeteaseCloudMusicAPI
 
 extension PlayerManager {
 
-    // MARK: - Preloading Engine (下一首音频毫秒级预加载)
-
     func resolveNextIndex() -> Int? {
         guard !playlist.isEmpty else { return nil }
         if repeatMode == .one {
@@ -25,18 +23,14 @@ extension PlayerManager {
         }
         if isShuffled {
             if playlist.count == 1 { return 0 }
-            if let cached = nextShuffledIndex,
-               playlist.indices.contains(cached),
-               cached != currentIndex {
+            if let cached = nextShuffledIndex, playlist.indices.contains(cached), cached != currentIndex {
                 return cached
             }
-            let otherIndices = playlist.indices.filter { $0 != currentIndex }
-            let picked = otherIndices.randomElement() ?? 0
+            let picked = pickRandomOtherIndex()
             nextShuffledIndex = picked
             return picked
-        } else {
-            return (currentIndex + 1) % playlist.count
         }
+        return (currentIndex + 1) % playlist.count
     }
 
     func getNextSong() -> APISong? {
@@ -57,55 +51,25 @@ extension PlayerManager {
         let requestId = UUID()
         preloadRequestId = requestId
         preloadingTask = Task { [weak self] in
-            guard let self = self else { return }
-            await self.preloadSong(nextSong, requestId: requestId)
+            await self?.preloadSong(nextSong, requestId: requestId)
         }
     }
 
     func preloadSong(_ song: APISong, requestId: UUID) async {
-        var targetItem: AVPlayerItem?
-        var targetSpec: AudioQualitySpec?
-
-        // 预取音频直链（依次检查：离线下载 -> 本地流媒体磁盘缓存 -> 异步直链解析）
-        if let localURL = DownloadManager.shared.localAudioURL(for: song.id) {
-            targetItem = Self.makePlayerItem(url: localURL)
-        } else if let cached = await StreamingCacheManager.shared.cachedAudio(
-            for: song.id,
+        async let sourceTask = try? resolveAudioSource(
+            songId: song.id,
+            title: song.name,
+            artist: song.displayArtist,
             quality: soundQuality.rawValue
-        ) {
-            targetItem = Self.makePlayerItem(url: cached.url)
-            targetSpec = cached.spec
-        } else if song.id > 0 {
-            do {
-                var (urlStr, spec) = try await NetworkManager.shared.songURLWithSpec(
-                    id: song.id,
-                    level: soundQuality.rawValue
-                )
-                if (urlStr == nil || urlStr?.isEmpty == true), soundQuality != .standard {
-                    (urlStr, spec) = try await NetworkManager.shared.songURLWithSpec(id: song.id, level: "standard")
-                }
-                if let finalUrl = urlStr, let url = URL(string: finalUrl) {
-                    targetItem = Self.makePlayerItem(url: url)
-                    targetSpec = spec
-                }
-            } catch {
-                AppLogger.playback.debug("预解析下一首直链异常: \(error.localizedDescription, privacy: .public)")
-            }
-        }
+        )
+        async let lyricsTask = LyricsService.shared.fetchLyrics(for: song.id)
 
-        // 预取歌词并解析
-        var targetLyrics: [LyricLine]?
-        if let localLrc = DownloadManager.shared.localLyrics(for: song.id) {
-            let localTrans = DownloadManager.shared.localTranslation(for: song.id)
-            targetLyrics = LyricsService.shared.parseLyrics(yrc: nil, lrc: localLrc, translation: localTrans)
-        } else if song.id > 0 {
-            if let resp = try? await NetworkManager.shared.lyrics(id: song.id) {
-                targetLyrics = LyricsService.shared.parseLyrics(
-                    yrc: resp.yrc?.lyric,
-                    lrc: resp.lrc?.lyric,
-                    translation: resp.tlyric?.lyric
-                )
-            }
+        let (source, fetchedLyrics) = await (sourceTask, lyricsTask)
+        let targetItem = source.map { Self.makePlayerItem(url: $0.url) }
+
+        // 预加载阶段提前挂载频谱探针（不抢占当前活跃源），彻底消除切歌时的轨道加载延迟
+        if let item = targetItem, MenuBarIconManager.shared.isAnimationEnabled {
+            await AudioSpectrumManager.shared.attachTap(to: item, activateImmediately: false)
         }
 
         guard let item = targetItem else {
@@ -122,8 +86,8 @@ extension PlayerManager {
            self.currentSong?.id != song.id {
             self.preloadedSongId = song.id
             self.preloadedItem = item
-            self.preloadedLyrics = targetLyrics
-            self.preloadedAudioSpec = targetSpec
+            self.preloadedLyrics = fetchedLyrics
+            self.preloadedAudioSpec = source?.spec
             AppLogger.playback.debug("下一首音频与歌词预加载就绪: songId=\(song.id) title=\(song.name, privacy: .private)")
         }
         if self.preloadRequestId == requestId {
@@ -132,9 +96,7 @@ extension PlayerManager {
     }
 
     func invalidatePreload() {
-        if isCrossfading {
-            cancelCrossfade()
-        }
+        if isCrossfading { cancelCrossfade() }
         preloadRequestId = UUID()
         preloadingTask?.cancel()
         preloadingTask = nil

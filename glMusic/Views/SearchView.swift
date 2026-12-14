@@ -49,7 +49,6 @@ final class SearchHistoryManager {
 // MARK: - Search View
 
 struct SearchView: View {
-    @Environment(PlayerManager.self) private var player
     @Environment(ThemeManager.self) private var themeManager
     @State private var searchText = ""
     @State private var results: [APISong] = []
@@ -200,17 +199,11 @@ struct SearchView: View {
                     .padding(.bottom, 40)
                 }
             } else if results.isEmpty && !isSearching {
-                VStack(spacing: 8) {
-                    Spacer()
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: 36))
-                        .foregroundStyle(.tertiary)
-                    Text("没有找到结果".localized)
-                        .font(.headline)
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                }
-                .frame(maxWidth: .infinity)
+                ContentStateView(
+                    icon: "magnifyingglass",
+                    title: "没有找到结果".localized,
+                    minHeight: 240
+                )
             } else {
                 // Search results
                 ScrollView {

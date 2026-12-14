@@ -18,18 +18,8 @@ struct HomeHeroTilesView: View {
     @State var showTrashToast = false
     @State var trashToastText = ""
 
-    var todayDayNumber: String {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "d"
-        return formatter.string(from: Date())
-    }
-
-    var todayWeekday: String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "zh_CN")
-        formatter.dateFormat = "EEEE"
-        return formatter.string(from: Date())
-    }
+    var todayDayNumber: String { SharedFormatters.todayDayNumber }
+    var todayWeekday: String { SharedFormatters.todayWeekday }
 
     var body: some View {
         HStack(spacing: 16) {

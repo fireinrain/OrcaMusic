@@ -7,7 +7,6 @@
 
 import SwiftUI
 
-/// 音频输出设备选择浮层视图
 struct AudioDevicePickerView: View {
     @Environment(ThemeManager.self) private var themeManager
     private var deviceManager = AudioDeviceManager.shared
@@ -15,31 +14,13 @@ struct AudioDevicePickerView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            // 头部标题与当前活跃设备提示
-            HStack(spacing: 8) {
-                Image(systemName: "airplayaudio")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(themeManager.accentColor)
+            PopoverPickerHeader(
+                icon: "airplayaudio",
+                title: "播放设备".localized,
+                trailingText: deviceManager.currentDevice?.transportDescription,
+                subtitle: "选择音频输出目标，声音将实时切换至所选设备".localized
+            )
 
-                Text("播放设备".localized)
-                    .font(.headline)
-
-                Spacer()
-
-                if let current = deviceManager.currentDevice {
-                    Text(current.transportDescription)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            }
-
-            Text("选择音频输出目标，声音将实时切换至所选设备".localized)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-
-            Divider()
-
-            // 可用设备列表
             VStack(spacing: 4) {
                 ForEach(deviceManager.outputDevices) { device in
                     let isSelected = device.id == deviceManager.currentDeviceID
@@ -90,18 +71,14 @@ struct AudioDevicePickerView: View {
 
             Divider()
 
-            // 底部操作：快捷打开系统偏好设置的声音面板
             Button {
                 deviceManager.openSystemSoundSettings()
             } label: {
                 HStack(spacing: 6) {
-                    Image(systemName: "gearshape")
-                        .font(.system(size: 11))
-                    Text("声音偏好设置...".localized)
-                        .font(.system(size: 11))
+                    Image(systemName: "gearshape").font(.system(size: 11))
+                    Text("声音偏好设置...".localized).font(.system(size: 11))
                     Spacer()
-                    Image(systemName: "arrow.up.forward.app")
-                        .font(.system(size: 10))
+                    Image(systemName: "arrow.up.forward.app").font(.system(size: 10))
                 }
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 6)
@@ -117,7 +94,6 @@ struct AudioDevicePickerView: View {
     }
 }
 
-/// 放置在 PlayerBar 与 LyricsView 上的音频设备切换按钮
 struct AudioDevicePickerButton: View {
     enum Style {
         case playerBar
@@ -130,41 +106,34 @@ struct AudioDevicePickerButton: View {
     @State private var showPopover = false
     @State private var isHovered = false
 
+    private var foregroundColor: Color {
+        if showPopover || deviceManager.currentDevice?.isBuiltIn == false {
+            return themeManager.accentColor
+        }
+        switch style {
+        case .playerBar: return isHovered ? .primary : .secondary
+        case .lyrics: return isHovered ? .white : .white.opacity(0.7)
+        }
+    }
+
     var body: some View {
+        let iconSize: CGFloat = style == .playerBar ? 18 : 20
+        let frameSize: CGFloat = style == .playerBar ? 24 : 28
+
         Button {
             showPopover.toggle()
         } label: {
-            switch style {
-            case .playerBar:
-                Image(systemName: deviceManager.buttonIconName)
-                    .font(.system(size: 18))
-                    .foregroundStyle(
-                        showPopover ? themeManager.accentColor :
-                        (deviceManager.currentDevice?.isBuiltIn == false
-                            ? themeManager.accentColor : (isHovered ? .primary : .secondary))
-                    )
-                    .frame(width: 24, height: 24)
-                    .contentShape(Rectangle())
-
-            case .lyrics:
-                Image(systemName: deviceManager.buttonIconName)
-                    .font(.system(size: 20))
-                    .foregroundStyle(
-                        showPopover ? themeManager.accentColor :
-                        (deviceManager.currentDevice?.isBuiltIn == false
-                            ? themeManager.accentColor : (isHovered ? .white : .white.opacity(0.7)))
-                    )
-                    .frame(width: 28, height: 28)
-                    .contentShape(Rectangle())
-            }
+            Image(systemName: deviceManager.buttonIconName)
+                .font(.system(size: iconSize))
+                .foregroundStyle(foregroundColor)
+                .frame(width: frameSize, height: frameSize)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
         .help("播放设备 (当前: %@)".localized(with: deviceManager.currentDevice?.name ?? "内置扬声器".localized))
         .popover(isPresented: $showPopover, arrowEdge: style == .playerBar ? .top : .bottom) {
-            AudioDevicePickerView {
-                showPopover = false
-            }
+            AudioDevicePickerView { showPopover = false }
         }
     }
 }

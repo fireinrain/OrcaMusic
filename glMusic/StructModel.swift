@@ -14,8 +14,6 @@ struct SideBarItem: Identifiable, Hashable {
     let name: String
     let systemImage: String?
     let children: [SideBarItem]?
-
-    var isSection: Bool { children != nil }
 }
 
 enum SideBar {
@@ -24,7 +22,7 @@ enum SideBar {
         .init(id: "personalFm",     name: "私人 FM",  systemImage: "dot.radiowaves.left.and.right", children: nil),
         .init(id: "daily",          name: "每日推荐", systemImage: "calendar.badge.clock",          children: nil),
         .init(id: "playlistSquare", name: "歌单广场", systemImage: "square.grid.2x2",               children: nil),
-        .init(id: "browse",         name: "浏览",     systemImage: "safari",                        children: nil),
+        .init(id: "chart",         name: "排行榜",     systemImage: "chart.bar.xaxis",                  children: nil),
         .init(id: "radio",          name: "广播",     systemImage: "dot.radiowaves.left.and.right",  children: nil),
         .init(id: "search",         name: "搜索",     systemImage: "magnifyingglass",                children: nil),
         .init(id: "library", name: "资料库", systemImage: nil, children: [

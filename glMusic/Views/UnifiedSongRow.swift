@@ -122,15 +122,18 @@ struct UnifiedSongRow: View {
         .onHover { hovering in
             hoverDebounceTask?.cancel()
             if hovering {
-                // 滚动防抖抑制：当用户连续滑行滚动时，行掠过光标不足 80ms 则完全不触发悬停状态变迁
                 hoverDebounceTask = Task { @MainActor in
-                    try? await Task.sleep(nanoseconds: 80_000_000) // 80ms
+                    try? await Task.sleep(nanoseconds: 80_000_000)
                     guard !Task.isCancelled else { return }
                     isHovered = true
                 }
             } else {
                 isHovered = false
             }
+        }
+        .onDisappear {
+            hoverDebounceTask?.cancel()
+            hoverDebounceTask = nil
         }
         .onTapGesture {
             if let customTap = onTap {
@@ -142,66 +145,11 @@ struct UnifiedSongRow: View {
             }
         }
         .contextMenu {
-            Button {
-                player.play(song)
-            } label: {
-                Label("立即播放".localized, systemImage: "play.fill")
-            }
-
-            Button {
-                player.playNext(song)
-            } label: {
-                Label("下一首播放".localized, systemImage: "text.insert")
-            }
-
-            Button {
-                player.addToPlaylist(song)
-            } label: {
-                Label("添加到播放列表".localized, systemImage: "text.badge.plus")
-            }
-
-            // MARK: - 添加到自建歌单
-            AddToPlaylistMenu(song: song)
-
-            if let onDelete = onDeleteFromPlaylist {
-                Divider()
-                Button(role: .destructive) {
-                    onDelete()
-                } label: {
-                    Label("从歌单中移除".localized, systemImage: "trash")
-                }
-            }
-
-            Divider()
-
-            if DownloadManager.shared.downloadedSongIds.contains(song.id) {
-                Button {
-                    DownloadManager.shared.revealInFinder(song.id)
-                } label: {
-                    Label("在访达中显示".localized, systemImage: "folder")
-                }
-
-                Button(role: .destructive) {
-                    DownloadManager.shared.deleteDownload(song.id)
-                } label: {
-                    Label("删除已下载文件".localized, systemImage: "trash")
-                }
-            } else {
-                Button {
-                    DownloadManager.shared.downloadSong(song)
-                } label: {
-                    Label("下载歌曲".localized, systemImage: "arrow.down.circle")
-                }
-            }
-
-            Divider()
-
-            Button {
-                player.toggleLike(for: song)
-            } label: {
-                Label((player.isLiked(song.id) ? "取消喜欢" : "喜欢这首歌").localized,
-                      systemImage: player.isLiked(song.id) ? "heart.slash" : "heart")
-            }
+            SongContextMenuContent(
+                song: song,
+                destructiveActionTitle: onDeleteFromPlaylist != nil ? "从歌单中移除" : nil,
+                onDestructiveAction: onDeleteFromPlaylist
+            )
         }
     }
 }

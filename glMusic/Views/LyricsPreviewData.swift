@@ -6,6 +6,7 @@
 //
 
 
+#if DEBUG
 import SwiftUI
 
 struct LyricsPreviewData {
@@ -63,3 +64,4 @@ struct LyricsPreviewData {
 
     }
 }
+#endif

@@ -17,76 +17,57 @@ import os
 final class DownloadManager: NSObject, @unchecked Sendable {
     static let shared = DownloadManager()
 
-    // MARK: - State
+    // MARK: - Observed UI State
 
     var downloadedSongs: [DownloadedSong] = []
-    /// O(1) 字典索引（按 songId 直查，替代 O(n) 线性扫描与 didSet 全量重建 Set）
     var downloadedSongsById: [Int: DownloadedSong] = [:]
-    /// 内存缓存已下载 ID 集合，加速 isDownloaded 频繁查询 (O(1) 替代文件系统 I/O)
     var downloadedSongIds: Set<Int> = []
-    /// 独立内存缓存正在排队与正在下载的歌曲 ID 集合
-    /// 仅在任务开始、入队、完成、失败或取消时变迁，绝不在高频网络数据包 tick 时变迁，
-    /// 彻底消除列表视图因下载进度更新引发的全局重绘风暴。
     var downloadingSongIds: Set<Int> = []
-    /// 离散失败 ID 集合（仅失败条目才去读取 downloadErrors）
     var failedSongIds: Set<Int> = []
 
-    var activeDownloads: [Int: Double] = [:]       // songId -> progress (0.0 ... 1.0)
-    var downloadErrors: [Int: String] = [:]       // songId -> errorMessage
+    var activeDownloads: [Int: Double] = [:]
+    var downloadErrors: [Int: String] = [:]
     var isImporting: Bool = false
     var importStatusMessage: String?
 
-    var lastProgressReportTime: [Int: TimeInterval] = [:]
+    /// O(1) 增量维护的统计缓存，彻底消除视图渲染时反复全表 filter/reduce
+    private(set) var localImportedCount: Int = 0
+    private(set) var remoteDownloadedCount: Int = 0
+    private(set) var totalDiskBytes: Int64 = 0
 
-    var localImportedCount: Int {
-        downloadedSongs.filter(\.isLocal).count
-    }
+    // MARK: - Non-Observed Internal Bookkeeping
 
-    var remoteDownloadedCount: Int {
-        downloadedSongs.filter { !$0.isLocal }.count
-    }
+    @ObservationIgnored let maxConcurrentDownloads = 3
+    @ObservationIgnored var waitingQueue: [APISong] = []
+    @ObservationIgnored var waitingQueueHeadIndex: Int = 0
+    @ObservationIgnored var waitingSongIds: Set<Int> = []
+    @ObservationIgnored var activeSongIds: Set<Int> = []
 
-    // MARK: - Concurrency & Queue Management
+    @ObservationIgnored var urlSession: URLSession!
+    @ObservationIgnored var downloadTasks: [Int: URLSessionDownloadTask] = [:]
+    @ObservationIgnored var setupTasks: [Int: Task<Void, Never>] = [:]
+    @ObservationIgnored var pendingItems: [Int: (song: DownloadedSong, destination: URL)] = [:]
+    @ObservationIgnored var metadataSaveTask: Task<Void, Never>?
+    @ObservationIgnored var metadataSaveGeneration: UInt64 = 0
 
-    let maxConcurrentDownloads = 3
-    var waitingQueue: [APISong] = []
-    var waitingQueueHeadIndex: Int = 0
-    var waitingSongIds: Set<Int> = []
-    var activeSongIds: Set<Int> = []
-
-    // MARK: - Internal Tasks & Metadata
-
-    var urlSession: URLSession!
-    var downloadTasks: [Int: URLSessionDownloadTask] = [:]
-    var setupTasks: [Int: Task<Void, Never>] = [:]
-    var pendingItems: [Int: (song: DownloadedSong, destination: URL)] = [:]
-    var metadataSaveTask: Task<Void, Never>?
-    var metadataSaveGeneration: UInt64 = 0
-    nonisolated let delegateProgressThrottle = OSAllocatedUnfairLock<[Int: (time: CFTimeInterval, progress: Double)]>(
+    /// 非观察态并发本地封面路径表：供 SongCoverThumbnailView.body 零 I/O、零 @Observable 订阅查询
+    @ObservationIgnored nonisolated let localCoverIndex = OSAllocatedUnfairLock<[Int: URL]>(initialState: [:])
+    @ObservationIgnored nonisolated let delegateProgressThrottle = OSAllocatedUnfairLock<[Int: (time: CFTimeInterval, progress: Double)]>(
         initialState: [:]
     )
 
-    // MARK: - Directory Paths
-
-    /// 沙盒内持久化下载目录 (Documents/Downloads)，启动时初始化一次避免重复 I/O
-    let downloadsDirectory: URL
+    @ObservationIgnored let downloadsDirectory: URL
 
     private var metadataFileURL: URL {
         downloadsDirectory.appendingPathComponent("downloads_metadata.json")
     }
 
+    private nonisolated static let invalidFileNameChars = CharacterSet(charactersIn: "/\\?%*|\"<>:")
+
     // MARK: - Init
 
     override init() {
-        let isRunningTests = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
-        let baseDir: URL
-        if isRunningTests {
-            baseDir = FileManager.default.temporaryDirectory
-                .appendingPathComponent("glMusic_tests_\(ProcessInfo.processInfo.processIdentifier)", isDirectory: true)
-        } else {
-            baseDir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
-        }
-        let dir = baseDir.appendingPathComponent("Downloads", isDirectory: true)
+        let dir = AppPaths.baseDirectory(for: .documentDirectory).appendingPathComponent("Downloads", isDirectory: true)
         if !FileManager.default.fileExists(atPath: dir.path) {
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: nil)
         }
@@ -94,9 +75,7 @@ final class DownloadManager: NSObject, @unchecked Sendable {
 
         super.init()
 
-        // Preview 环境或单元测试宿主下跳过 URLSession 和阻塞式磁盘元数据加载
-        guard ProcessInfo.processInfo.environment["XCODE_RUNNING_FOR_PREVIEWS"] != "1",
-              !isRunningTests else { return }
+        guard !AppPaths.isPreview, !AppPaths.isRunningTests else { return }
 
         let config = URLSessionConfiguration.default
         config.timeoutIntervalForRequest = 45
@@ -109,18 +88,12 @@ final class DownloadManager: NSObject, @unchecked Sendable {
 
     // MARK: - Queries
 
-    /// 极速内存查询已下载状态，无文件系统阻塞
     func isDownloaded(_ songId: Int) -> Bool {
         downloadedSongIds.contains(songId)
     }
 
-    /// 查询歌曲是否正在排队或下载中 (O(1) 离散状态查询，杜绝订阅 activeDownloads 引发全列表高频重绘)
     func isDownloading(_ songId: Int) -> Bool {
         downloadingSongIds.contains(songId)
-    }
-
-    func isWaiting(_ songId: Int) -> Bool {
-        waitingSongIds.contains(songId)
     }
 
     func updateDownloadingSongIds() {
@@ -144,13 +117,19 @@ final class DownloadManager: NSObject, @unchecked Sendable {
         failedSongIds.remove(songId)
     }
 
+    // MARK: - Mutations (O(1) 同步索引、封面路径表与空间统计)
+
     func upsertDownloadedSong(_ song: DownloadedSong) {
-        if downloadedSongsById[song.id] != nil {
+        if let existing = downloadedSongsById[song.id] {
+            adjustStats(removing: existing)
             downloadedSongs.removeAll { $0.id == song.id }
         }
         downloadedSongs.insert(song, at: 0)
         downloadedSongsById[song.id] = song
         downloadedSongIds.insert(song.id)
+        adjustStats(adding: song)
+        let coverURL = song.localCoverName.map { downloadsDirectory.appendingPathComponent($0) }
+        localCoverIndex.withLock { $0[song.id] = coverURL }
     }
 
     func upsertDownloadedSongs(_ songs: [DownloadedSong]) {
@@ -160,96 +139,123 @@ final class DownloadManager: NSObject, @unchecked Sendable {
         if !downloadedSongs.isEmpty {
             downloadedSongs.removeAll { existing in
                 if replacingIds.contains(existing.id) || replacingFiles.contains(existing.fileName) {
+                    adjustStats(removing: existing)
                     downloadedSongsById.removeValue(forKey: existing.id)
                     downloadedSongIds.remove(existing.id)
+                    _ = localCoverIndex.withLock { $0.removeValue(forKey: existing.id) }
                     return true
                 }
                 return false
             }
         }
         downloadedSongs.insert(contentsOf: songs.reversed(), at: 0)
+        var coverUpdates: [(Int, URL?)] = []
+        coverUpdates.reserveCapacity(songs.count)
         for song in songs {
             downloadedSongsById[song.id] = song
             downloadedSongIds.insert(song.id)
+            adjustStats(adding: song)
+            coverUpdates.append((song.id, song.localCoverName.map { downloadsDirectory.appendingPathComponent($0) }))
+        }
+        let updates = coverUpdates
+        localCoverIndex.withLock { table in
+            for (id, url) in updates { table[id] = url }
         }
     }
 
     func removeDownloadedSong(id songId: Int) {
+        if let existing = downloadedSongsById.removeValue(forKey: songId) {
+            adjustStats(removing: existing)
+        }
         downloadedSongs.removeAll { $0.id == songId }
-        downloadedSongsById.removeValue(forKey: songId)
         downloadedSongIds.remove(songId)
+        _ = localCoverIndex.withLock { $0.removeValue(forKey: songId) }
     }
 
     func clearDownloadedSongs() {
         downloadedSongs.removeAll()
         downloadedSongsById.removeAll()
         downloadedSongIds.removeAll()
+        localImportedCount = 0
+        remoteDownloadedCount = 0
+        totalDiskBytes = 0
+        localCoverIndex.withLock { $0.removeAll() }
     }
 
     func replaceAllDownloadedSongs(_ songs: [DownloadedSong]) {
         downloadedSongs = songs
         var map: [Int: DownloadedSong] = Dictionary(minimumCapacity: songs.count)
         var ids = Set<Int>(minimumCapacity: songs.count)
+        var coverMap: [Int: URL] = [:]
+        var localCount = 0
+        var remoteCount = 0
+        var totalBytes: Int64 = 0
+
         for song in songs {
             map[song.id] = song
             ids.insert(song.id)
+            if song.isLocal { localCount += 1 } else { remoteCount += 1 }
+            totalBytes += song.fileSize
+            if let coverName = song.localCoverName {
+                coverMap[song.id] = downloadsDirectory.appendingPathComponent(coverName)
+            }
         }
         downloadedSongsById = map
         downloadedSongIds = ids
+        localImportedCount = localCount
+        remoteDownloadedCount = remoteCount
+        totalDiskBytes = totalBytes
+        let finalCoverMap = coverMap
+        localCoverIndex.withLock { $0 = finalCoverMap }
     }
 
-    func downloadProgress(_ songId: Int) -> Double? {
-        activeDownloads[songId]
+    private func adjustStats(adding song: DownloadedSong) {
+        if song.isLocal { localImportedCount += 1 } else { remoteDownloadedCount += 1 }
+        totalDiskBytes += song.fileSize
     }
 
-    func downloadStatus(_ songId: Int) -> DownloadStatus {
-        if isDownloaded(songId) {
-            return .downloaded
+    private func adjustStats(removing song: DownloadedSong) {
+        if song.isLocal {
+            localImportedCount = max(0, localImportedCount - 1)
+        } else {
+            remoteDownloadedCount = max(0, remoteDownloadedCount - 1)
         }
-        if let prog = activeDownloads[songId] {
-            return .downloading(progress: prog)
-        }
-        if isWaiting(songId) {
-            return .waiting
-        }
-        if let err = downloadErrors[songId] {
-            return .failed(error: err)
-        }
-        return .notDownloaded
+        totalDiskBytes = max(0, totalDiskBytes - song.fileSize)
     }
 
-    /// 获取本地已下载的音频文件路径 (存在则返回，用于 PlayerManager 离线播放)
+    // MARK: - Local Asset Lookups (零主线程 FileManager.fileExists 阻塞)
+
     func localAudioURL(for songId: Int) -> URL? {
         guard let song = downloadedSongsById[songId] else { return nil }
-        let fileURL = downloadsDirectory.appendingPathComponent(song.fileName)
-        return FileManager.default.fileExists(atPath: fileURL.path) ? fileURL : nil
+        return downloadsDirectory.appendingPathComponent(song.fileName)
     }
 
-    /// 获取本地已下载的歌词文本 (存在则返回)
-    func localLyrics(for songId: Int) -> String? {
+    func localLyricFileURLs(for songId: Int) -> (lyricURL: URL?, translationURL: URL?) {
         guard let song = downloadedSongsById[songId],
-              let lrcName = song.localLyricName else { return nil }
-        let lrcURL = downloadsDirectory.appendingPathComponent(lrcName)
-        return try? String(contentsOf: lrcURL, encoding: .utf8)
+              let lrcName = song.localLyricName else { return (nil, nil) }
+        return (
+            downloadsDirectory.appendingPathComponent(lrcName),
+            downloadsDirectory.appendingPathComponent("\(songId)_trans.lrc")
+        )
     }
 
-    /// 获取本地已下载的歌词翻译文本 (存在则返回)
+    func localLyrics(for songId: Int) -> String? {
+        guard let url = localLyricFileURLs(for: songId).lyricURL else { return nil }
+        return try? String(contentsOf: url, encoding: .utf8)
+    }
+
     func localTranslation(for songId: Int) -> String? {
         let transURL = downloadsDirectory.appendingPathComponent("\(songId)_trans.lrc")
         return try? String(contentsOf: transURL, encoding: .utf8)
     }
 
-    /// 获取本地已下载的封面图片路径
-    func localCoverURL(for songId: Int) -> URL? {
-        guard let song = downloadedSongsById[songId],
-              let coverName = song.localCoverName else { return nil }
-        let coverURL = downloadsDirectory.appendingPathComponent(coverName)
-        return FileManager.default.fileExists(atPath: coverURL.path) ? coverURL : nil
+    /// O(1) 纯内存查表返回本地封面路径，彻底消除 SwiftUI 列表每行渲染时的主线程 stat() I/O 与 @Observable 订阅
+    nonisolated func localCoverURL(for songId: Int) -> URL? {
+        localCoverIndex.withLock { $0[songId] }
     }
 
     var totalDiskSpaceText: String {
-        let total = downloadedSongs.reduce(Int64(0)) { $0 + $1.fileSize }
-        return ByteCountFormatter.string(fromByteCount: total, countStyle: .file)
+        ByteCountFormatter.string(fromByteCount: totalDiskBytes, countStyle: .file)
     }
 
     // MARK: - Persistence
@@ -264,8 +270,7 @@ final class DownloadManager: NSObject, @unchecked Sendable {
                 return []
             }
             return items.filter { song in
-                let path = dirURL.appendingPathComponent(song.fileName).path
-                return FileManager.default.fileExists(atPath: path)
+                FileManager.default.fileExists(atPath: dirURL.appendingPathComponent(song.fileName).path)
             }
         }.value
         self.replaceAllDownloadedSongs(filtered)
@@ -284,24 +289,16 @@ final class DownloadManager: NSObject, @unchecked Sendable {
                 self?.metadataSaveGeneration == generation
             }
             guard isLatest else { return }
-            if let data = try? JSONEncoder().encode(songs) {
-                try? data.write(to: targetURL, options: .atomic)
-            }
+            JSONFileIO.writeAtomic(songs, to: targetURL, logLabel: "保存下载元数据")
         }
     }
 
     nonisolated static func sanitizeFileName(_ name: String) -> String {
-        let invalid = CharacterSet(charactersIn: "/\\?%*|\"<>:")
-        let cleaned = name.components(separatedBy: invalid).joined(separator: "_")
+        let cleaned = name.components(separatedBy: invalidFileNameChars).joined(separator: "_")
         let trimmed = cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.count > 100 {
             return String(trimmed.prefix(100))
         }
         return trimmed.isEmpty ? "song" : trimmed
     }
-
-    func sanitizeFileName(_ name: String) -> String {
-        Self.sanitizeFileName(name)
-    }
-
 }

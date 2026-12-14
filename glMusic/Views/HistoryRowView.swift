@@ -1,10 +1,9 @@
 import SwiftUI
 
-
 struct HistoryRowView: View {
     let item: PlayHistoryItem
     let index: Int
-    let allSongs: [APISong]
+    var onPlay: () -> Void
     var onRemove: () -> Void
 
     @Environment(PlayerManager.self) private var player
@@ -22,7 +21,6 @@ struct HistoryRowView: View {
         let showActions = isHovered || isLiked || isDownloaded || isDownloading
 
         HStack(spacing: 0) {
-            // 序号 / 状态指示器
             ZStack {
                 if isCurrent {
                     Image(systemName: player.isPlaying ? "speaker.wave.2.fill" : "pause.fill")
@@ -40,12 +38,9 @@ struct HistoryRowView: View {
             }
             .frame(width: 36)
 
-            // 封面 + 标题 + 操作按钮
             HStack(spacing: 10) {
-                // 封面采用纯底层的 ImageIO 下采样微缩图引擎 (带 120ms 滚动节流)
                 SongCoverThumbnailView(songId: song.id, coverUrl: song.coverUrl, size: 36)
 
-                // 标题与操作
                 HStack(spacing: 8) {
                     Text(song.name)
                         .font(.system(size: 13, weight: isCurrent ? .semibold : .regular))
@@ -53,9 +48,7 @@ struct HistoryRowView: View {
                         .lineLimit(1)
 
                     HStack(spacing: 6) {
-                        Button {
-                            player.toggleLike(for: song)
-                        } label: {
+                        Button { player.toggleLike(for: song) } label: {
                             Image(systemName: isLiked ? "heart.fill" : "heart")
                                 .font(.system(size: 11))
                                 .foregroundStyle(isLiked ? themeManager.accentColor : .secondary)
@@ -70,21 +63,18 @@ struct HistoryRowView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            // 歌手
             Text(song.displayArtist)
                 .font(.system(size: 13))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
                 .frame(width: 160, alignment: .leading)
 
-            // 专辑
             Text(song.displayAlbum)
                 .font(.system(size: 13))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
                 .frame(width: 150, alignment: .leading)
 
-            // 播放时间 + 播放次数提示
             HStack(spacing: 6) {
                 Text(item.relativeTimeText)
                     .font(.system(size: 12))
@@ -102,7 +92,6 @@ struct HistoryRowView: View {
             }
             .frame(width: 120, alignment: .leading)
 
-            // 时长与单行删除 (常驻占位，仅透明度切换避免重排)
             HStack(spacing: 8) {
                 Button(action: onRemove) {
                     Image(systemName: "xmark")
@@ -125,10 +114,9 @@ struct HistoryRowView: View {
         }
         .padding(.horizontal, 28)
         .padding(.vertical, 6)
-        .frame(height: 48) // 锁定固定 48px 行高
+        .frame(height: 48)
         .background(
-            isHovered
-                ? Color.primary.opacity(0.04)
+            isHovered ? Color.primary.opacity(0.04)
                 : (isCurrent ? themeManager.accentColor.opacity(0.06) : Color.clear)
         )
         .contentShape(Rectangle())
@@ -136,7 +124,7 @@ struct HistoryRowView: View {
             hoverDebounceTask?.cancel()
             if hovering {
                 hoverDebounceTask = Task { @MainActor in
-                    try? await Task.sleep(nanoseconds: 80_000_000) // 80ms 防抖
+                    try? await Task.sleep(nanoseconds: 80_000_000)
                     guard !Task.isCancelled else { return }
                     isHovered = true
                 }
@@ -144,63 +132,18 @@ struct HistoryRowView: View {
                 isHovered = false
             }
         }
-        .onTapGesture {
-            if let idx = allSongs.firstIndex(where: { $0.id == song.id }) {
-                player.playAll(allSongs, from: idx)
-            } else {
-                player.play(song)
-            }
+        .onDisappear {
+            hoverDebounceTask?.cancel()
+            hoverDebounceTask = nil
         }
+        .onTapGesture(perform: onPlay)
         .contextMenu {
-            Button {
-                player.play(song)
-            } label: {
-                Label("立即播放".localized, systemImage: "play.fill")
-            }
-
-            Button {
-                player.playNext(song)
-            } label: {
-                Label("下一首播放".localized, systemImage: "text.insert")
-            }
-
-            Button {
-                player.addToPlaylist(song)
-            } label: {
-                Label("添加到播放列表".localized, systemImage: "text.badge.plus")
-            }
-
-            // MARK: - 添加到自建歌单
-            AddToPlaylistMenu(song: song)
-
-            Divider()
-
-            Button {
-                player.toggleLike(for: song)
-            } label: {
-                Label((player.isLiked(song.id) ? "取消喜欢" : "喜欢这首歌").localized,
-                      systemImage: player.isLiked(song.id) ? "heart.slash" : "heart")
-            }
-
-            if DownloadManager.shared.downloadedSongIds.contains(song.id) {
-                Button {
-                    DownloadManager.shared.revealInFinder(song.id)
-                } label: {
-                    Label("在访达中显示".localized, systemImage: "folder")
-                }
-            } else {
-                Button {
-                    DownloadManager.shared.downloadSong(song)
-                } label: {
-                    Label("下载歌曲".localized, systemImage: "arrow.down.circle")
-                }
-            }
-
-            Divider()
-
-            Button(role: .destructive, action: onRemove) {
-                Label("从历史中移除".localized, systemImage: "trash")
-            }
+            SongContextMenuContent(
+                song: song,
+                includeDeleteDownload: false,
+                destructiveActionTitle: "从历史中移除",
+                onDestructiveAction: onRemove
+            )
         }
     }
 }

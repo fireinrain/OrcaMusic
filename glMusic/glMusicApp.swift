@@ -13,53 +13,22 @@ struct GlMusicApp: App {
     @State private var themeManager = ThemeManager.shared
     @State private var languageManager = LanguageManager.shared
     @State private var downloadManager = DownloadManager.shared
-
-    private var menuBarIcon: NSImage {
-        if let img = NSImage(named: "MenuBarIcon") {
-            let icon = (img.copy() as? NSImage) ?? img
-            icon.size = NSSize(width: 18, height: 18)
-            icon.isTemplate = false
-            return icon
-        }
-        if let appIcon = NSApplication.shared.applicationIconImage {
-            let icon = (appIcon.copy() as? NSImage) ?? appIcon
-            icon.size = NSSize(width: 18, height: 18)
-            icon.isTemplate = false
-            return icon
-        }
-        return NSImage()
-    }
+    @AppStorage(SidebarVisibilityPreference.storageKey) private var isSidebarCollapsed = false
 
     init() {
-        // Preview 或单元测试宿主环境下跳过重型初始化与自动监控，保持启动/测试隔离
-        let isPreview = ProcessInfo.processInfo.environment["XCODE_RUNNING_FOR_PREVIEWS"] == "1"
-        let isRunningTests = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
-        guard !isPreview else { return }
-        ThinScrollerConfigurator.shared.configureIfNeeded()
-        setupURLCache(isRunningTests: isRunningTests)
-        if !isRunningTests {
+        guard !AppPaths.isPreview else { return }
+        setupURLCache()
+        if !AppPaths.isRunningTests {
             PerformanceMetricsManager.shared.startMonitoring()
         }
     }
 
-    private func setupURLCache(isRunningTests: Bool) {
-        let memoryCapacity = 64 * 1024 * 1024  // 64 MB RAM 高频图片与封面极速缓存
-        let diskCapacity = 300 * 1024 * 1024   // 300 MB 磁盘持久缓存
-        let cacheDirectory: URL?
-        if isRunningTests {
-            cacheDirectory = FileManager.default.temporaryDirectory
-                .appendingPathComponent("glMusic_tests_\(ProcessInfo.processInfo.processIdentifier)", isDirectory: true)
-                .appendingPathComponent("glmusic_image_cache", isDirectory: true)
-        } else {
-            cacheDirectory = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
-                .appendingPathComponent("glmusic_image_cache", isDirectory: true)
-        }
-        let cache = URLCache(
-            memoryCapacity: memoryCapacity,
-            diskCapacity: diskCapacity,
-            directory: cacheDirectory
+    private func setupURLCache() {
+        URLCache.shared = URLCache(
+            memoryCapacity: 64 * 1024 * 1024,
+            diskCapacity: 300 * 1024 * 1024,
+            directory: AppPaths.cacheSubdirectory("glmusic_image_cache")
         )
-        URLCache.shared = cache
     }
 
     var body: some Scene {
@@ -114,11 +83,26 @@ struct GlMusicApp: App {
                 }
             }
 
+            CommandGroup(replacing: .appSettings) {
+                Button("音源与试听设置...".localized) {
+                    NotificationCenter.default.post(name: .glMusicOpenAudioSourceSettings, object: nil)
+                }
+                .keyboardShortcut(",", modifiers: [.command])
+            }
+
             CommandGroup(replacing: .newItem) {
                 Button("导入本地音乐...".localized) {
                     DownloadManager.shared.openFilePickerToImport()
                 }
                 .keyboardShortcut("o", modifiers: [.command])
+            }
+
+            CommandGroup(replacing: .sidebar) {
+                Button(isSidebarCollapsed ? "展开侧边栏".localized : "收起侧边栏".localized) {
+                    NotificationCenter.default.post(name: .glMusicToggleSidebar, object: nil)
+                }
+                .keyboardShortcut("s", modifiers: [.command, .option])
+                .disabled(playerManager.isShowingLyrics)
             }
 
             CommandMenu("控制".localized) {
@@ -180,17 +164,10 @@ struct GlMusicApp: App {
                         }
                         Divider()
                     }
-                    Button("15 分钟".localized) {
-                        SleepTimerManager.shared.start(option: .minutes(15), player: playerManager)
-                    }
-                    Button("30 分钟".localized) {
-                        SleepTimerManager.shared.start(option: .minutes(30), player: playerManager)
-                    }
-                    Button("45 分钟".localized) {
-                        SleepTimerManager.shared.start(option: .minutes(45), player: playerManager)
-                    }
-                    Button("60 分钟".localized) {
-                        SleepTimerManager.shared.start(option: .minutes(60), player: playerManager)
+                    ForEach(SleepTimerOption.minutePresets, id: \.self) { mins in
+                        Button(SleepTimerOption.minutes(mins).title) {
+                            SleepTimerManager.shared.start(option: .minutes(mins), player: playerManager)
+                        }
                     }
                     Divider()
                     Button("播完当前歌曲后停止".localized) {

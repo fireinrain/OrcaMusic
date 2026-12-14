@@ -12,8 +12,6 @@ import NeteaseCloudMusicAPI
 
 extension PlayerManager {
 
-    // MARK: - Crossfade Execution (交叉渐变实现)
-
     func triggerNaturalCrossfade() {
         guard let nextSong = getNextSong(), nextSong.id != currentSong?.id else { return }
         isCrossfading = true
@@ -23,12 +21,10 @@ extension PlayerManager {
         )
 
         crossfadeTask = Task { @MainActor [weak self] in
-            guard let self = self else { return }
+            guard let self else { return }
 
-            // 准备下一首歌曲的 AVPlayerItem
             var nextItem: AVPlayerItem?
             var nextSpec: AudioQualitySpec?
-            let targetQuality = self.soundQuality.rawValue
             let preloadedHitLyrics: [LyricLine]? = (self.preloadedSongId == nextSong.id) ? self.preloadedLyrics : nil
 
             if self.preloadedSongId == nextSong.id, let item = self.preloadedItem {
@@ -38,29 +34,14 @@ extension PlayerManager {
                 self.preloadedSongId = nil
                 self.preloadedLyrics = nil
                 self.preloadedAudioSpec = nil
-            } else if let localURL = DownloadManager.shared.localAudioURL(for: nextSong.id) {
-                nextItem = Self.makePlayerItem(url: localURL)
-            } else if let cached = await StreamingCacheManager.shared.cachedAudio(
-                for: nextSong.id,
-                quality: targetQuality
+            } else if let source = try? await self.resolveAudioSource(
+                songId: nextSong.id,
+                title: nextSong.name,
+                artist: nextSong.displayArtist,
+                quality: self.soundQuality.rawValue
             ) {
-                nextItem = Self.makePlayerItem(url: cached.url)
-                nextSpec = cached.spec
-            } else {
-                var (urlStr, spec) = (try? await NetworkManager.shared.songURLWithSpec(
-                    id: nextSong.id,
-                    level: targetQuality
-                )) ?? (nil, nil)
-                if (urlStr == nil || urlStr?.isEmpty == true), targetQuality != "standard" {
-                    (urlStr, spec) = (try? await NetworkManager.shared.songURLWithSpec(
-                        id: nextSong.id,
-                        level: "standard"
-                    )) ?? (nil, nil)
-                }
-                if let urlStr, let url = URL(string: urlStr) {
-                    nextItem = Self.makePlayerItem(url: url)
-                    nextSpec = spec
-                }
+                nextItem = Self.makePlayerItem(url: source.url)
+                nextSpec = source.spec
             }
 
             guard let incomingItem = nextItem, self.isCrossfading, !Task.isCancelled else {
@@ -70,19 +51,17 @@ extension PlayerManager {
                 return
             }
 
-            // 初始化淡入播放器并挂载音频频谱监听探针（待就绪起播后再切换活跃频谱源）
-            await AudioSpectrumManager.shared.attachTap(to: incomingItem, activateImmediately: false)
-            guard self.isCrossfading, !Task.isCancelled else { return }
+            if MenuBarIconManager.shared.isAnimationEnabled {
+                await AudioSpectrumManager.shared.attachTap(to: incomingItem, activateImmediately: false)
+                guard self.isCrossfading, !Task.isCancelled else { return }
+            }
 
             self.fadePlayer.replaceCurrentItem(with: incomingItem)
             self.fadePlayer.volume = 0.0
 
-            // 等待淡入新曲目就绪 (KVO 异步挂起响应，0ms 盲等)
             let isReady = await self.waitUntilReadyToPlay(incomingItem)
             guard isReady, self.isCrossfading, !Task.isCancelled else {
-                if !isReady {
-                    self.cancelCrossfade()
-                }
+                if !isReady { self.cancelCrossfade() }
                 return
             }
 
@@ -92,13 +71,13 @@ extension PlayerManager {
 
             let steps = max(10, Int(self.crossfadeDuration * 20))
             let sleepMs = UInt64((self.crossfadeDuration / Double(steps)) * 1000)
-
             for step in 1...steps {
                 try? await Task.sleep(nanoseconds: sleepMs * 1_000_000)
                 guard self.isCrossfading, !Task.isCancelled else { return }
                 let progress = Double(step) / Double(steps)
-                self.player.volume = Float(max(0, (1.0 - progress) * self.volume))
-                self.fadePlayer.volume = Float(min(self.volume, progress * self.volume))
+                let targetVol = self.volume * self.sleepFadeGain
+                self.player.volume = Float(max(0, (1.0 - progress) * targetVol))
+                self.fadePlayer.volume = Float(min(targetVol, progress * targetVol))
             }
 
             self.finishCrossfade(
@@ -117,7 +96,7 @@ extension PlayerManager {
         }
         crossfadeTask?.cancel()
         crossfadeTask = nil
-        fadePlayer.volume = Float(volume)
+        fadePlayer.volume = Float(volume * sleepFadeGain)
         player.volume = 0.0
         let hitLyrics = (preloadedSongId == targetSong.id) ? preloadedLyrics : nil
         let hitSpec = (preloadedSongId == targetSong.id) ? preloadedAudioSpec : nil
@@ -138,31 +117,22 @@ extension PlayerManager {
             return
         }
 
-        // 停止原主播放器
         player.pause()
         if let currentObs = timeObserver {
             player.removeTimeObserver(currentObs)
             timeObserver = nil
         }
 
-        // 交换主次播放器
-        let oldPlayer = player
-        player = fadePlayer
-        fadePlayer = oldPlayer
-
+        swap(&player, &fadePlayer)
         fadePlayer.replaceCurrentItem(with: nil)
         fadePlayer.volume = 0.0
-        player.volume = Float(volume)
-        if player.timeControlStatus != .playing {
-            player.play()
-        }
+        player.volume = Float(volume * sleepFadeGain)
+        if player.timeControlStatus != .playing { player.play() }
 
-        // 重新挂载监听
         setupTimeObserver()
         setupItemStatusObserver(for: item, songId: nextSong.id)
         AudioSpectrumManager.shared.activateTap(for: item)
 
-        // 更新状态
         currentSong = nextSong
         currentAudioSpec = audioSpec
         let rawSeconds = player.currentTime().seconds
@@ -184,11 +154,8 @@ extension PlayerManager {
         updateNowPlaying()
         fetchArtwork(for: nextSong, sessionId: sessionId)
 
-        // 歌词平滑接管
         currentLyricIndex = 0
-        Task {
-            await loadLyrics(for: nextSong.id, sessionId: sessionId, initialLyrics: hitLyrics)
-        }
+        Task { await loadLyrics(for: nextSong.id, sessionId: sessionId, initialLyrics: hitLyrics) }
 
         isCrossfading = false
         crossfadeTask = nil
@@ -198,7 +165,7 @@ extension PlayerManager {
     }
 
     func cancelCrossfade() {
-        guard isCrossfading else { return } // 核心防线：未处于交叉渐变期，绝不触发任何破坏性操作与音量突变
+        guard isCrossfading else { return }
         crossfadeTask?.cancel()
         crossfadeTask = nil
         crossfadingTargetSong = nil
@@ -206,7 +173,7 @@ extension PlayerManager {
         fadePlayer.pause()
         fadePlayer.replaceCurrentItem(with: nil)
         fadePlayer.volume = 0.0
-        player.volume = Float(volume)
+        player.volume = Float(volume * sleepFadeGain)
         AudioSpectrumManager.shared.activateTap(for: player.currentItem)
         isCrossfading = false
     }

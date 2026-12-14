@@ -1,6 +1,7 @@
 import Foundation
+import QuartzCore
 
-// MARK: - Download Delegate
+// MARK: - Download Delegate (带进度节流与 512B 头部 HTML 检测，杜绝大文件全量读入内存)
 
 final class UpdateDownloadDelegate: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
     var onProgress: ((Double, Int64, Int64) -> Void)?
@@ -9,6 +10,8 @@ final class UpdateDownloadDelegate: NSObject, URLSessionDownloadDelegate, @unche
     let expectedSize: Int64
 
     private var hasCompleted = false
+    private var lastReportTime: CFTimeInterval = 0
+    private var lastReportedProgress: Double = -1
     private let lock = NSLock()
 
     init(fileExtension: String = "zip", expectedSize: Int64 = 0) {
@@ -19,9 +22,12 @@ final class UpdateDownloadDelegate: NSObject, URLSessionDownloadDelegate, @unche
 
     private func notifyComplete(url: URL?, error: Error?) {
         lock.lock()
-        defer { lock.unlock() }
-        guard !hasCompleted else { return }
+        guard !hasCompleted else {
+            lock.unlock()
+            return
+        }
         hasCompleted = true
+        lock.unlock()
         onComplete?(url, error)
     }
 
@@ -32,41 +38,46 @@ final class UpdateDownloadDelegate: NSObject, URLSessionDownloadDelegate, @unche
         totalBytesWritten: Int64,
         totalBytesExpectedToWrite: Int64
     ) {
-        if totalBytesExpectedToWrite > 0 {
-            let progress = Double(totalBytesWritten) / Double(totalBytesExpectedToWrite)
+        guard totalBytesExpectedToWrite > 0 else { return }
+        let progress = Double(totalBytesWritten) / Double(totalBytesExpectedToWrite)
+        let now = CACurrentMediaTime()
+
+        lock.lock()
+        let shouldReport = (now - lastReportTime) >= 0.1 || abs(progress - lastReportedProgress) >= 0.02 || progress >= 1.0
+        if shouldReport {
+            lastReportTime = now
+            lastReportedProgress = progress
+        }
+        lock.unlock()
+
+        if shouldReport {
             onProgress?(progress, totalBytesWritten, totalBytesExpectedToWrite)
         }
     }
 
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
-        // 1. 校验 HTTP 状态码
         if let httpResponse = downloadTask.response as? HTTPURLResponse,
            !(200...299).contains(httpResponse.statusCode) {
             let statusCode = httpResponse.statusCode
             let desc = statusCode == 504
                 ? NSLocalizedString("下载服务器连接超时 (504)，请重试", comment: "")
                 : String(format: NSLocalizedString("服务器响应错误 (HTTP %d)", comment: ""), statusCode)
-            let error = NSError(domain: "UpdateManager", code: statusCode, userInfo: [NSLocalizedDescriptionKey: desc])
-            notifyComplete(url: nil, error: error)
+            notifyComplete(url: nil, error: NSError(domain: "UpdateManager", code: statusCode, userInfo: [NSLocalizedDescriptionKey: desc]))
             return
         }
 
-        // 2. 校验文件大小及是否为 HTML 错误页面
         let fileSize = (try? FileManager.default.attributesOfItem(atPath: location.path)[.size] as? Int64) ?? 0
         if fileSize < 50_000 || (expectedSize > 0 && fileSize != expectedSize) {
-            let isHtml = (try? String(contentsOf: location, encoding: .utf8))?.contains("<html") ?? false
+            let isHtml = Self.fileStartsWithHTML(at: location)
             let desc = isHtml
                 ? NSLocalizedString("下载服务器网关超时或网络异常，请重试", comment: "")
                 : NSLocalizedString("下载文件损坏或大小校验不匹配", comment: "")
-            let error = NSError(domain: "UpdateManager", code: -1001, userInfo: [NSLocalizedDescriptionKey: desc])
-            notifyComplete(url: nil, error: error)
+            notifyComplete(url: nil, error: NSError(domain: "UpdateManager", code: -1001, userInfo: [NSLocalizedDescriptionKey: desc]))
             return
         }
 
-        // 3. 移动到临时文件，保留实际格式后缀
         let ext = fileExtension.isEmpty ? "zip" : fileExtension
-        let tempName = "update_\(UUID().uuidString).\(ext)"
-        let tempFile = FileManager.default.temporaryDirectory.appendingPathComponent(tempName)
+        let tempFile = FileManager.default.temporaryDirectory.appendingPathComponent("update_\(UUID().uuidString).\(ext)")
         do {
             try FileManager.default.moveItem(at: location, to: tempFile)
             notifyComplete(url: tempFile, error: nil)
@@ -76,8 +87,13 @@ final class UpdateDownloadDelegate: NSObject, URLSessionDownloadDelegate, @unche
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        if let error = error {
-            notifyComplete(url: nil, error: error)
-        }
+        if let error { notifyComplete(url: nil, error: error) }
+    }
+
+    private static func fileStartsWithHTML(at url: URL) -> Bool {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return false }
+        defer { try? handle.close() }
+        let head = handle.readData(ofLength: 512)
+        return String(data: head, encoding: .utf8)?.lowercased().contains("<html") ?? false
     }
 }

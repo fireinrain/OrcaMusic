@@ -20,7 +20,6 @@ struct DownloadedSongRow: View {
         let isPlaying = player.currentSong?.id == song.id
 
         HStack(spacing: 0) {
-            // Index or Play indicator
             ZStack {
                 if isPlaying {
                     Image(systemName: player.isPlaying ? "speaker.wave.2.fill" : "pause.fill")
@@ -38,11 +37,8 @@ struct DownloadedSongRow: View {
             }
             .frame(width: 36)
 
-            // Cover + Title
             HStack(spacing: 10) {
                 SongCoverThumbnailView(songId: song.id, coverUrl: song.coverUrl, size: 36)
-                    .frame(width: 36, height: 36)
-                    .clipShape(RoundedRectangle(cornerRadius: 5))
 
                 HStack(spacing: 8) {
                     Text(song.name)
@@ -61,7 +57,6 @@ struct DownloadedSongRow: View {
                         .buttonStyle(.plain)
                     }
 
-                    // 本地或已下载标记
                     if song.isLocal {
                         Text("本地".localized)
                             .font(.system(size: 9, weight: .semibold))
@@ -80,33 +75,28 @@ struct DownloadedSongRow: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            // Artist
             Text(song.artist)
                 .font(.system(size: 13))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
                 .frame(width: 150, alignment: .leading)
 
-            // Album
             Text(song.album)
                 .font(.system(size: 13))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
                 .frame(width: 150, alignment: .leading)
 
-            // File size
             Text(song.fileSizeText)
                 .font(.system(size: 11).monospacedDigit())
                 .foregroundStyle(.secondary)
                 .frame(width: 80, alignment: .leading)
 
-            // Duration
             Text(song.durationText)
                 .font(.system(size: 12).monospacedDigit())
                 .foregroundStyle(.secondary)
                 .frame(width: 60, alignment: .trailing)
 
-            // Actions on Hover
             HStack(spacing: 10) {
                 if isHovered {
                     Button {
@@ -138,31 +128,23 @@ struct DownloadedSongRow: View {
         .background(isHovered ? Color.primary.opacity(0.04) : .clear)
         .contentShape(Rectangle())
         .onHover { hovering in
-            if isHovered != hovering {
-                isHovered = hovering
-            }
+            if isHovered != hovering { isHovered = hovering }
         }
         .contextMenu {
-            Button {
-                onPlay()
-            } label: {
+            Button(action: onPlay) {
                 Label("立即播放".localized, systemImage: "play.fill")
             }
-
             Button {
                 player.addToPlaylist(song.asAPISong)
             } label: {
                 Label("添加到播放队列".localized, systemImage: "text.badge.plus")
             }
-
             Divider()
-
             Button {
                 downloadManager.revealInFinder(song.id)
             } label: {
                 Label("在访达中显示".localized, systemImage: "folder")
             }
-
             Button(role: .destructive) {
                 downloadManager.deleteDownload(song.id)
             } label: {

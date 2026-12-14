@@ -15,6 +15,7 @@ struct PersonalFMView: View {
 
     @State private var showTrashToast = false
     @State private var trashToastText = ""
+    @State private var toastTask: Task<Void, Never>?
 
     var body: some View {
         ZStack {
@@ -97,9 +98,13 @@ struct PersonalFMView: View {
                             // 3. 歌词预览片段 (固定 24pt 高度，占位保高，杜绝切歌塌陷导致跳动)
                             FMLyricsPreviewView()
 
-                            // 4. 播放进度滑块与时间 (缩减十分之一至 360pt)
-                            FMProgressSectionView()
-                                .frame(width: 360, height: 34, alignment: .leading)
+                            PlaybackProgressView(
+                                trackHeight: 4,
+                                activeColor: themeManager.accentColor,
+                                labelFontSize: 11,
+                                spacing: 6
+                            )
+                            .frame(width: 360, height: 34, alignment: .leading)
 
                             // 5. 核心播放控制栏 (严格 360pt 宽度与上方进度条完全对齐，居中播放三键，两端对齐垃圾桶与红心)
                             HStack(spacing: 0) {
@@ -217,6 +222,8 @@ struct PersonalFMView: View {
         }
         .onDisappear {
             player.isPersonalFMViewVisible = false
+            toastTask?.cancel()
+            toastTask = nil
         }
     }
 
@@ -231,7 +238,10 @@ struct PersonalFMView: View {
         }
         player.trashCurrentFMSong()
 
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
+        toastTask?.cancel()
+        toastTask = Task {
+            try? await Task.sleep(for: .seconds(2.5))
+            guard !Task.isCancelled else { return }
             withAnimation(.easeInOut(duration: 0.25)) {
                 showTrashToast = false
             }
@@ -301,37 +311,6 @@ private struct FMLyricsPreviewView: View {
         }
         .frame(height: 24, alignment: .leading)
         .frame(maxWidth: 360, alignment: .leading)
-    }
-}
-
-private struct FMProgressSectionView: View {
-    @Environment(PlayerManager.self) private var player
-    @Environment(ThemeManager.self) private var themeManager
-
-    var body: some View {
-        @Bindable var player = player
-        VStack(spacing: 6) {
-            ProgressSlider(
-                value: $player.sliderProgress,
-                trackHeight: 4,
-                activeColor: themeManager.accentColor,
-                commitsOnDragEnd: true,
-                onCommit: { fraction in
-                    player.seek(byProgress: fraction)
-                }
-            )
-
-            HStack {
-                Text(player.currentTimeText)
-                    .font(.system(size: 11, weight: .medium, design: .monospaced))
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Text(player.remainingTimeText)
-                    .font(.system(size: 11, weight: .medium, design: .monospaced))
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .frame(width: 360)
     }
 }
 

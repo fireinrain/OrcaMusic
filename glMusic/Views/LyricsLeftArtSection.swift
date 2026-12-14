@@ -7,50 +7,30 @@ struct LyricsLeftArtSection: View {
     @Environment(ThemeManager.self) private var themeManager
     @Binding var selection: String?
     let coverSize: CGFloat
-    @State private var localCoverImage: NSImage?
-    @State private var loadedLocalSongId: Int?
 
     var body: some View {
         VStack(spacing: 16) {
             if let song = player.currentSong {
-                // 1. 专辑封面 (自适应高保真圆角与阴影，随窗口尺寸平滑等比缩放)
                 let coverRadius = min(28, max(16, coverSize * 0.055))
                 let shadowRadius = min(32, max(18, coverSize * 0.065))
                 let shadowY = min(16, max(8, coverSize * 0.035))
-                let localCoverURL = DownloadManager.shared.localCoverURL(for: song.id)
 
+                // 直接复用 PlayerManager 已在后台硬解的 1024px currentArtwork，彻底消除窗口缩放期间反复磁盘解码
                 Group {
-                    if let localCoverImage, loadedLocalSongId == song.id {
-                        Image(nsImage: localCoverImage)
+                    if let artwork = player.currentArtwork {
+                        Image(nsImage: artwork)
                             .resizable()
                             .aspectRatio(contentMode: .fill)
                     } else {
                         CachedAsyncCoverView(
                             urlString: song.coverUrl,
                             placeholderIcon: "music.note",
-                            targetSize: coverSize,
+                            targetSize: 512,
                             cornerRadius: coverRadius,
                             cancelOnDisappear: false,
                             fixedSize: true
                         )
                     }
-                }
-                .task(id: "\(song.id)_\(Int(coverSize))") {
-                    guard let localURL = localCoverURL else {
-                        localCoverImage = nil
-                        loadedLocalSongId = nil
-                        return
-                    }
-                    let targetPixelSize = max(128, coverSize * 2)
-                    let cgThumb = await Task.detached(priority: .userInitiated) {
-                        downsample(url: localURL, maxPixelSize: targetPixelSize)
-                    }.value
-                    guard !Task.isCancelled, let cgThumb else { return }
-                    loadedLocalSongId = song.id
-                    localCoverImage = NSImage(
-                        cgImage: cgThumb,
-                        size: NSSize(width: coverSize, height: coverSize)
-                    )
                 }
                 .background(Color.clear)
                 .frame(width: coverSize, height: coverSize)
@@ -178,10 +158,15 @@ struct LyricsLeftArtSection: View {
                 .frame(width: coverSize, alignment: .leading)
                 .padding(.top, 2)
 
-                // 3. 进度条控制 (与封面等宽对齐)
-                LyricsProgressSection()
-                    .frame(width: coverSize)
-                    .padding(.top, 2)
+                PlaybackProgressView(
+                    trackHeight: 5,
+                    activeColor: .white,
+                    inactiveColor: .white.opacity(0.25),
+                    labelFontSize: 10,
+                    labelColor: .white.opacity(0.6)
+                )
+                .frame(width: coverSize)
+                .padding(.top, 2)
 
                 // 4. 播放控制按键 (均匀分布在封面宽度内，随封面尺寸自适应微放)
                 let controlSmallSize: CGFloat = min(max(16, coverSize * 0.046), 21)
@@ -259,52 +244,6 @@ struct LyricsLeftArtSection: View {
         }
         withAnimation(.easeInOut(duration: 0.22)) {
             selection = "artist_\(id)"
-        }
-    }
-}
-
-
-// MARK: - Isolated Lyrics Progress Section (拆分进度滑块与 1Hz 秒级时间文本，彻底避免高频重绘)
-
-private struct LyricsProgressSection: View {
-    var body: some View {
-        VStack(spacing: 4) {
-            LyricsProgressSliderView()
-            LyricsTimeLabelsView()
-        }
-    }
-}
-
-private struct LyricsProgressSliderView: View {
-    @Environment(PlayerManager.self) private var player
-
-    var body: some View {
-        @Bindable var boundPlayer = player
-        ProgressSlider(
-            value: $boundPlayer.sliderProgress,
-            trackHeight: 5,
-            activeColor: .white,
-            inactiveColor: .white.opacity(0.25),
-            commitsOnDragEnd: true,
-            onCommit: { fraction in
-                boundPlayer.seek(byProgress: fraction)
-            }
-        )
-    }
-}
-
-private struct LyricsTimeLabelsView: View {
-    @Environment(PlayerManager.self) private var player
-
-    var body: some View {
-        HStack {
-            Text(player.currentTimeText)
-                .font(.system(size: 10).monospacedDigit())
-                .foregroundStyle(.white.opacity(0.6))
-            Spacer()
-            Text(player.remainingTimeText)
-                .font(.system(size: 10).monospacedDigit())
-                .foregroundStyle(.white.opacity(0.6))
         }
     }
 }

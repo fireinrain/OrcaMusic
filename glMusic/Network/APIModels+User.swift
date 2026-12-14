@@ -63,25 +63,6 @@ nonisolated struct UserPlaylistResponse: Codable, Sendable {
 
 // MARK: - QR Login
 
-nonisolated struct QRKeyResponse: Codable, Sendable {
-    let data: QRKeyData?
-    let code: Int?
-}
-
-nonisolated struct QRKeyData: Codable, Sendable {
-    let unikey: String?
-}
-
-nonisolated struct QRCreateResponse: Codable, Sendable {
-    let data: QRCreateData?
-    let code: Int?
-}
-
-nonisolated struct QRCreateData: Codable, Sendable {
-    let qrurl: String?
-    let qrimg: String?
-}
-
 nonisolated struct QRCheckResponse: Codable, Sendable {
     let code: Int?
     let message: String?
@@ -89,14 +70,6 @@ nonisolated struct QRCheckResponse: Codable, Sendable {
 }
 
 // MARK: - Login Status
-
-nonisolated struct LoginStatusResponse: Codable, Sendable {
-    let data: LoginStatusData?
-}
-
-nonisolated struct LoginStatusData: Codable, Sendable {
-    let profile: UserProfile?
-}
 
 nonisolated struct UserProfile: Codable, Sendable {
     let userId: Int?
