@@ -17,6 +17,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Run Unit Tests
         run: |
@@ -37,6 +39,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Show Xcode Version
         run: |
@@ -105,7 +109,67 @@ jobs:
           ls -lh "$DIST/glMusic.zip" "$DIST/glMusic.dmg" "$DIST/SHA256SUMS.txt"
           cat "$DIST/SHA256SUMS.txt"
 
-      - name: Publish GitHub Release
+      - name: Extract Release Notes from README
+        id: notes
+        shell: bash
+        run: |
+          python3 - <<'PYEOF'
+          import os, re, subprocess
+
+          tag = os.environ.get("GITHUB_REF_NAME", "").strip()
+          ver = tag.lstrip("vV")
+          notes_path = os.path.join(os.environ["RUNNER_TEMP"], "release_notes.md")
+
+          with open("README.md", "r", encoding="utf-8") as f:
+              lines = f.read().splitlines()
+
+          pattern = re.compile(rf"^###\s+\[(?:v?{re.escape(ver)}|{re.escape(tag)})\]")
+          capturing = False
+          captured = []
+          for line in lines:
+              if not capturing:
+                  if pattern.match(line):
+                      capturing = True
+                  continue
+              if line.startswith("### ") or line.startswith("## ") or line.strip() == "---":
+                  break
+              captured.append(line)
+
+          while captured and not captured[0].strip():
+              captured.pop(0)
+          while captured and not captured[-1].strip():
+              captured.pop()
+
+          has_notes = bool(captured)
+          if has_notes:
+              repo = os.environ.get("GITHUB_REPOSITORY", "")
+              prev = subprocess.run(
+                  ["git", "describe", "--tags", "--abbrev=0", f"{tag}^"],
+                  capture_output=True, text=True
+              ).stdout.strip()
+              if repo and prev and tag:
+                  captured.append("")
+                  captured.append(f"**Full Changelog**: https://github.com/{repo}/compare/{prev}...{tag}")
+              with open(notes_path, "w", encoding="utf-8") as f:
+                  f.write("\n".join(captured) + "\n")
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
+              f.write(f"has_notes={'true' if has_notes else 'false'}\n")
+              f.write(f"notes_path={notes_path}\n")
+          PYEOF
+
+      - name: Publish GitHub Release (with README Notes)
+        if: steps.notes.outputs.has_notes == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          body_path: ${{ steps.notes.outputs.notes_path }}
+          files: |
+            ${{ runner.temp }}/glMusic-dist/glMusic.zip
+            ${{ runner.temp }}/glMusic-dist/glMusic.dmg
+            ${{ runner.temp }}/glMusic-dist/SHA256SUMS.txt
+
+      - name: Publish GitHub Release (Auto-generated Fallback)
+        if: steps.notes.outputs.has_notes != 'true'
         uses: softprops/action-gh-release@v2
         with:
           generate_release_notes: true
