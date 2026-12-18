@@ -461,21 +461,17 @@
 		};
 /* End XCConfigurationList section */
 
-/* Begin XCRemoteSwiftPackageReference section */
-		B5DFB61030A09D3C0012EA36 /* XCRemoteSwiftPackageReference "NeteaseCloudMusicAPI-Swift" */ = {
-			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/Lincb522/NeteaseCloudMusicAPI-Swift.git";
-			requirement = {
-				kind = revision;
-				revision = 8626b8fe628144e051dd9e07180850d253c808f2;
-			};
+/* Begin XCLocalSwiftPackageReference section */
+		B5DFB61030A09D3C0012EA36 /* XCLocalSwiftPackageReference "Packages/NeteaseCloudMusicAPI-Swift" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Packages/NeteaseCloudMusicAPI-Swift;
 		};
-/* End XCRemoteSwiftPackageReference section */
+/* End XCLocalSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
 		B5DFB61130A09D3C0012EA36 /* NeteaseCloudMusicAPI */ = {
 			isa = XCSwiftPackageProductDependency;
-			package = B5DFB61030A09D3C0012EA36 /* XCRemoteSwiftPackageReference "NeteaseCloudMusicAPI-Swift" */;
+			package = B5DFB61030A09D3C0012EA36 /* XCLocalSwiftPackageReference "Packages/NeteaseCloudMusicAPI-Swift" */;
 			productName = NeteaseCloudMusicAPI;
 		};
 /* End XCSwiftPackageProductDependency section */
