@@ -60,3 +60,7 @@ final class PerformanceMetricsManager: NSObject, @unchecked Sendable {
     }
     #endif
 }
+
+#if canImport(MetricKit) && compiler(>=6.2)
+extension PerformanceMetricsManager: MXMetricManagerSubscriber {}
+#endif
