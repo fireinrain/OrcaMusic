@@ -35,7 +35,7 @@
 
 <table>
   <tr>
-    <td><<img width="500" height="340" alt="Screenshot 2026-12-14 at 17 14 55" src="https://github.com/user-attachments/assets/b2e3eff2-054b-4012-86d2-89e8b2e0c209" />></td>
+    <td><img width="500" height="340" alt="Screenshot 2026-12-14 at 17 14 55" src="https://github.com/user-attachments/assets/b2e3eff2-054b-4012-86d2-89e8b2e0c209" /></td>
     <td><img width="500" height="340" alt="Screenshot 2026-12-14 at 17 21 11" src="https://github.com/user-attachments/assets/8369091d-c554-49f2-8e45-180cf5224db6" /></td>
   </tr>
   <tr>
