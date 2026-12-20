@@ -155,6 +155,14 @@ final class Phase3ArchitectureAndIsolationTests: XCTestCase {
         scrollView.flashScrollers()
         RunLoop.main.run(until: Date().addingTimeInterval(0.05))
 
+        XCTAssertFalse(scroller.rect(for: .knob).isEmpty)
+
+        // CI runners have no on-screen window, so the flash animation never fades the
+        // knob in. Force the scroller visible to verify drawing deterministically.
+        scroller.alphaValue = 1
+        scroller.needsDisplay = true
+        scroller.display()
+
         let rep = try XCTUnwrap(scroller.bitmapImageRepForCachingDisplay(in: scroller.bounds))
         scroller.cacheDisplay(in: scroller.bounds, to: rep)
 
