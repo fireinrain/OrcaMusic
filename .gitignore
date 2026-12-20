@@ -23,4 +23,4 @@ DerivedData/
 *.dSYM
 
 # App runtime cache
-glmusic_image_cache/
+orcamusic_image_cache/

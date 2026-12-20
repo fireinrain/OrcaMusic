@@ -8,7 +8,7 @@ on:
 
 jobs:
   build:
-    name: Build and Analyze glMusic
+    name: Build and Analyze OrcaMusic
     runs-on: xcode-27
 
     steps:
@@ -29,24 +29,26 @@ jobs:
       - name: List Project Schemes
         run: |
           set -o pipefail
-          xcodebuild -list -project glMusic.xcodeproj
+          xcodebuild -list -project OrcaMusic.xcodeproj
 
       - name: Build and Analyze
         run: |
           set -o pipefail
           xcodebuild clean build analyze \
-            -project glMusic.xcodeproj \
-            -scheme glMusic \
+            -project OrcaMusic.xcodeproj \
+            -scheme OrcaMusic \
             -destination 'generic/platform=macOS' \
             -onlyUsePackageVersionsFromResolvedFile \
-            CODE_SIGNING_ALLOWED=NO
+            CODE_SIGNING_ALLOWED=NO \
+            MACOSX_DEPLOYMENT_TARGET=14.0
 
       - name: Run Unit Tests
         run: |
           set -o pipefail
           xcodebuild test \
-            -project glMusic.xcodeproj \
-            -scheme glMusic \
+            -project OrcaMusic.xcodeproj \
+            -scheme OrcaMusic \
             -destination 'platform=macOS' \
             -onlyUsePackageVersionsFromResolvedFile \
-            CODE_SIGNING_ALLOWED=NO
+            CODE_SIGNING_ALLOWED=NO \
+            MACOSX_DEPLOYMENT_TARGET=14.0

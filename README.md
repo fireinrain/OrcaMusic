@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="glMusic/Assets.xcassets/AppIcon.appiconset/icon_512x512@2x.png" width="128" height="128" alt="glMusic Icon" />
+  <img src="OrcaMusic/Assets.xcassets/AppIcon.appiconset/icon_512x512@2x.png" width="128" height="128" alt="OrcaMusic Icon" />
 </p>
 
-<h1 align="center">glMusic</h1>
+<h1 align="center">OrcaMusic</h1>
 
 <p align="center">
   <strong>一款基于 Swift & SwiftUI 构建的现代 macOS 原生高颜值音乐播放器</strong><br>
@@ -11,7 +11,7 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/Release-v0.4.5-0071e3?style=flat-square" alt="Version" />
-  <img src="https://img.shields.io/badge/Platform-macOS%2015.0%2B-black?style=flat-square&logo=apple" alt="Platform" />
+  <img src="https://img.shields.io/badge/Platform-macOS%2014.0%2B-black?style=flat-square&logo=apple" alt="Platform" />
   <img src="https://img.shields.io/badge/Language-Swift%205%20%2F%206-F05138?style=flat-square&logo=swift" alt="Language" />
   <img src="https://img.shields.io/badge/Framework-SwiftUI%20%2F%20Observation-0071e3?style=flat-square" alt="Framework" />
   <img src="https://img.shields.io/badge/API-Native%20Swift%20SDK-brightgreen?style=flat-square" alt="API" />
@@ -23,7 +23,7 @@
 
 ## 📖 项目简介
 
-**glMusic** 是一款专为 macOS 桌面平台打造的高颜值、高性能音乐流媒体与本地音乐管理客户端。应用采用全原生 **SwiftUI + Swift Concurrency + Observation** 架构编写，彻底告别 Electron 等混合技术方案的高内存占用与卡顿。
+**OrcaMusic** 是一款专为 macOS 桌面平台打造的高颜值、高性能音乐流媒体与本地音乐管理客户端。应用采用全原生 **SwiftUI + Swift Concurrency + Observation** 架构编写，彻底告别 Electron 等混合技术方案的高内存占用与卡顿。
 
 更进一步，本项目现已全面集成 **NeteaseCloudMusicAPI-Swift** 原生 SDK 与智能换源解灰引擎，**彻底移除了对外部 Node.js 本地服务的依赖**，客户端直接与网易云官方服务器高并发加密通信；同时支持 **VIP 歌曲 30s/45s 试听限制自动换源破解**、**PlayerBar 原生全音质自由切换 (SoundQualityType)**、**无爆音平滑换轨与音频自然交叉渐变 (Crossfade)**。
 
@@ -173,7 +173,7 @@
 - **包完整性与 Codesign 代码签名校验**：
   - 安装更新前自动通过系统 `codesign --verify --deep --strict` 验证二进制与 Bundle 完整性；
   - 全流程检查 `Process.terminationStatus` 退出码，解压、挂载与复制任何一步失败立即终止。
-- **原子备份与失败自动秒级回滚 (`.glmusic_backup`)**：
+- **原子备份与失败自动秒级回滚 (`.orcamusic_backup`)**：
   - 替换旧 App 前先重命名为备份副本，ditto 写入失败时自动原子级原地恢复旧版本，坚决避免更新失败导致应用损毁无法启动。
 
 ### 9. 📁 自建歌单与资料库系统 (Custom Playlists & Library)
@@ -230,8 +230,8 @@
 ## 🛠️ 项目架构
 
 ```
-glMusic/
-├── glMusicApp.swift                  # 应用程序入口：全局环境注入、顶部原生菜单栏、快捷指令
+OrcaMusic/
+├── OrcaMusicApp.swift                  # 应用程序入口：全局环境注入、顶部原生菜单栏、快捷指令
 ├── ContentView.swift                # 主框架总控：SplitView、深层导航栈、全局快捷键、窗口材质
 ├── ThemeManager.swift               # 主题管理器：6套清新配色、歌词柔和渐变、持久化与色温状态
 ├── PlayerManager.swift (+Playback/SongLoading/Observers/Crossfade/Preload/Queue) # 播放核心引擎：AVPlayer、音质切换、交叉渐变、预加载与队列
@@ -302,16 +302,16 @@ glMusic/
 ## 🚀 快速上手与本地运行
 
 ### 环境要求
-- **macOS**：最低支持 **macOS 15.0 (Sequoia)** 及以上版本 (全面支持 Apple Silicon 与 Intel 架构)。
-  > **⚠️ 系统兼容性说明**：本项目面向 **macOS 15.0+** 现代原生架构构建，深度依赖 `@Observable` / `@Bindable`、`.containerBackground(.thinMaterial, for: .window)`、`.toolbarBackground(.hidden, for: .windowToolbar)` 与 Metal 流体网格等系统特性，**不支持 macOS 14 及更早版本**。
-- **Xcode**：Xcode 16.0 或更高版本 (Swift 5.10 / Swift 6)
+- **macOS**：最低支持 **macOS 14.0 (Sonoma)** 及以上版本 (全面支持 Apple Silicon 与 Intel 架构)。
+  > **ℹ️ 系统兼容性说明**：`@Observable` / `@Bindable`、`.symbolEffect`、`.scrollTargetLayout`、`.onKeyPress`、`.toolbarBackground(.hidden, for: .windowToolbar)` 等特性均自 macOS 14 起可用。唯一需要降级的 macOS 15 特性是 `.containerBackground(.thinMaterial, for: .window)`：在 macOS 14 上会自动回退为 `.background(.thinMaterial)`，窗口材质观感保持一致；macOS 15+ 继续使用原生窗口背景。Xcode 26+ 构建时会启用系统支持的 MetricKit 监控；Xcode 16.2 因当前 macOS SDK 未暴露相应指标接口会自动跳过该可选监控，不影响播放、歌词与界面功能。
+- **Xcode**：Xcode 16.2 或更高版本（项目文件格式与 Swift 语法已兼容 Xcode 16.2；Xcode 26+ 会使用更完整的系统 API 分支；CI 使用 Xcode 27.2）
 - **后端服务**：**无需配置任何外部服务**（内置 Swift 原生 SDK 直连网易云，彻底脱离 Node.js / Docker）
 
 ### 1. 克隆与打开项目
 ```bash
-git clone https://github.com/golove/glMusic.git
-cd glMusic
-open glMusic.xcodeproj
+git clone https://github.com/golove/OrcaMusic.git
+cd OrcaMusic
+open OrcaMusic.xcodeproj
 ```
 
 ### 2. 编译与运行
@@ -320,7 +320,7 @@ open glMusic.xcodeproj
 - 按下快捷键 `⌘ + R` 即可直接编译并启动应用；
 - 或者在终端使用命令行构建 Release 包：
 ```bash
-xcodebuild -project glMusic.xcodeproj -scheme glMusic -destination 'platform=macOS' -configuration Release build
+xcodebuild -project OrcaMusic.xcodeproj -scheme OrcaMusic -destination 'platform=macOS' -configuration Release build
 ```
 
 ---
@@ -329,7 +329,7 @@ xcodebuild -project glMusic.xcodeproj -scheme glMusic -destination 'platform=mac
 
 - **离线音乐与歌词存储**：  
   所有下载与导入的离线音乐、歌词与封面安全保存在专属存储沙盒目录中：  
-  `~/Library/Containers/com.golove.glMusic/Data/Documents/Downloads/`
+  `~/Library/Containers/com.golove.OrcaMusic/Data/Documents/Downloads/`
 - **安全凭证存储**：  
   网易云账号 Cookie 与认证凭据安全存放在 macOS 系统的加密 Keychain 钥匙串中。
 - 支持通过 `NSWorkspace` 原生唤醒访达直接高亮定位目标音频文件，无需额外的外部文件读写授权弹窗。
@@ -339,13 +339,13 @@ xcodebuild -project glMusic.xcodeproj -scheme glMusic -destination 'platform=mac
 ## ⚠️ 常见问题排查 (FAQ)
 
 ### 是否支持 macOS 14 (Sonoma) 或更早系统？
-**不支持。**  
-glMusic 构建目标与最低部署版本已统一为 **macOS 15.0 (Sequoia)**，UI 与窗口管线深度使用了 macOS 15 原生特性（如 `.containerBackground(.thinMaterial, for: .window)`、`.toolbarBackground(.hidden, for: .windowToolbar)` 等），旧系统缺少相应运行时支持，因此无法向下兼容。请在 **macOS 15.0 (Sequoia)** 及以上版本运行。
+**支持 macOS 14.0 (Sonoma)**，构建目标与最低部署版本已统一为 **macOS 14.0**。
+macOS 14 上仅窗口背景采用兼容回退（`.background(.thinMaterial)` 替代 macOS 15 的 `.containerBackground(.thinMaterial, for: .window)`），其余核心界面、播放、歌词、菜单栏与下载功能均保持原生支持。macOS 13 及更早版本不在支持范围内。
 
 ### 安装后 macOS 提示「文件已损坏，无法打开」？
 由于 macOS Gatekeeper 安全机制，从第三方渠道下载未经过 Apple 公证签名的发布包可能被系统隔离。请在终端执行以下命令解除安全隔离限制：
 ```bash
-sudo xattr -dr com.apple.quarantine /Applications/glMusic.app
+sudo xattr -dr com.apple.quarantine /Applications/OrcaMusic.app
 ```
 
 ---
@@ -369,7 +369,7 @@ sudo xattr -dr com.apple.quarantine /Applications/glMusic.app
 ### [v0.4.4] - 2026-12-13
 #### 🛡️ 全链路安全加固、严格并发零警告闭环与性能深度治理
 - **🔐 自动更新与账号会话安全加固**：
-  - `UpdateManager` 强制执行 GitHub 可信域名白名单、严格 `com.golove.glMusic` Bundle ID 全等校验、`SHA256SUMS.txt` 摘要核验、Team ID 校验与进程异常防护；Release CI 补充 `--options runtime --entitlements` 签名参数并输出 SHA-256 校验清单。
+  - `UpdateManager` 强制执行 GitHub 可信域名白名单、严格 `com.golove.OrcaMusic` Bundle ID 全等校验、`SHA256SUMS.txt` 摘要核验、Team ID 校验与进程异常防护；Release CI 补充 `--options runtime --entitlements` 签名参数并输出 SHA-256 校验清单。
   - 修复退出登录无法清理 `NCMClient` 内存 Cookie 的残留漏洞，优化 `KeychainHelper` 原子更新策略。
 - **🎧 播放状态机、流缓存与实时音频并发安全**：
   - `StreamingCacheManager` 按音质分键隔离缓存并修复任务取消竞态；`PlayerManager` 修复随机切歌预加载一致性、`preloadedLyrics` 时序、交叉渐变状态切换与 `NotificationCenter` 观察者生命周期。

@@ -1,4 +1,4 @@
-name: Release glMusic
+name: Release OrcaMusic
 
 on:
   push:
@@ -8,6 +8,10 @@ on:
 
 permissions:
   contents: write
+
+env:
+  MACOSX_DEPLOYMENT_TARGET: "14.0"
+  ORCA_MIN_OS_VERSION: "14.0"
 
 jobs:
   test:
@@ -24,15 +28,16 @@ jobs:
         run: |
           set -o pipefail
           xcodebuild \
-            -project glMusic.xcodeproj \
-            -scheme glMusic \
+            -project OrcaMusic.xcodeproj \
+            -scheme OrcaMusic \
             -destination 'platform=macOS' \
             -onlyUsePackageVersionsFromResolvedFile \
             CODE_SIGNING_ALLOWED=NO \
+            MACOSX_DEPLOYMENT_TARGET=14.0 \
             test
 
   release:
-    name: Build and Release glMusic
+    name: Build and Release OrcaMusic
     needs: test
     runs-on: xcode-27
 
@@ -54,59 +59,87 @@ jobs:
           VERSION="${GITHUB_REF_NAME#v}"
           echo "Building version: $VERSION"
           xcodebuild \
-            -project glMusic.xcodeproj \
-            -scheme glMusic \
+            -project OrcaMusic.xcodeproj \
+            -scheme OrcaMusic \
             -configuration Release \
             -destination 'generic/platform=macOS' \
-            -derivedDataPath "$RUNNER_TEMP/glMusic-derived" \
+            -derivedDataPath "$RUNNER_TEMP/OrcaMusic-derived" \
             -onlyUsePackageVersionsFromResolvedFile \
             MARKETING_VERSION="$VERSION" \
             CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" \
             CODE_SIGNING_ALLOWED=NO \
+            MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET}" \
             build
+
+      - name: Verify macOS 14 Deployment Target
+        run: |
+          set -euo pipefail
+
+          APP_PATH="$RUNNER_TEMP/OrcaMusic-derived/Build/Products/Release/OrcaMusic.app"
+          BIN_PATH="$APP_PATH/Contents/MacOS/OrcaMusic"
+          INFO_PLIST="$APP_PATH/Contents/Info.plist"
+
+          test -d "$APP_PATH"
+          test -f "$BIN_PATH"
+
+          PLIST_MIN_OS="$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$INFO_PLIST")"
+          if [ "$PLIST_MIN_OS" != "$ORCA_MIN_OS_VERSION" ]; then
+            echo "error: Info.plist LSMinimumSystemVersion=$PLIST_MIN_OS, expected $ORCA_MIN_OS_VERSION" >&2
+            exit 1
+          fi
+
+          for ARCH in x86_64 arm64; do
+            REPORT="$RUNNER_TEMP/OrcaMusic-minos-$ARCH.txt"
+            vtool -show-build -arch "$ARCH" "$BIN_PATH" > "$REPORT"
+            cat "$REPORT"
+            if ! grep -Eq "minos ${ORCA_MIN_OS_VERSION//./\\.}" "$REPORT"; then
+              echo "error: $ARCH slice does not declare minos $ORCA_MIN_OS_VERSION" >&2
+              exit 1
+            fi
+          done
 
       - name: Package ZIP and DMG
         run: |
           set -euo pipefail
 
-          APP_PATH="$RUNNER_TEMP/glMusic-derived/Build/Products/Release/glMusic.app"
-          DIST="$RUNNER_TEMP/glMusic-dist"
+          APP_PATH="$RUNNER_TEMP/OrcaMusic-derived/Build/Products/Release/OrcaMusic.app"
+          DIST="$RUNNER_TEMP/OrcaMusic-dist"
           STAGE="$DIST/dmg-stage"
 
           test -d "$APP_PATH"
 
           # 自动进行 macOS Ad-hoc 自签名，赋予完整的结构性有效签名并保留 Hardened Runtime 与权限声明
-          codesign --force --deep --sign - --options runtime --entitlements glMusic/glMusic.entitlements "$APP_PATH"
+          codesign --force --deep --sign - --options runtime --entitlements OrcaMusic/OrcaMusic.entitlements "$APP_PATH"
           codesign --verify --deep --strict "$APP_PATH"
 
           mkdir -p "$DIST" "$STAGE"
 
           ditto -c -k --sequesterRsrc --keepParent \
-            "$APP_PATH" "$DIST/glMusic.zip"
+            "$APP_PATH" "$DIST/OrcaMusic.zip"
 
-          ditto "$APP_PATH" "$STAGE/glMusic.app"
+          ditto "$APP_PATH" "$STAGE/OrcaMusic.app"
           ln -s /Applications "$STAGE/Applications"
 
           # 检查 DMG 所需的目录和应用是否存在
           test -d "$STAGE"
-          test -d "$STAGE/glMusic.app"
+          test -d "$STAGE/OrcaMusic.app"
 
           # 使用新版 macOS diskutil image create from 创建压缩 DMG
           diskutil image create from \
-            --volumeName "glMusic" \
+            --volumeName "OrcaMusic" \
             --format UDZO \
             "$STAGE" \
-            "$DIST/glMusic.dmg"
+            "$DIST/OrcaMusic.dmg"
 
           # 检查 DMG 是否成功生成并输出镜像信息
-          test -s "$DIST/glMusic.dmg"
-          diskutil image info "$DIST/glMusic.dmg"
+          test -s "$DIST/OrcaMusic.dmg"
+          diskutil image info "$DIST/OrcaMusic.dmg"
 
           # 生成发布包 SHA-256 校验清单供客户端更新器核验
-          (cd "$DIST" && shasum -a 256 glMusic.zip glMusic.dmg > SHA256SUMS.txt)
+          (cd "$DIST" && shasum -a 256 OrcaMusic.zip OrcaMusic.dmg > SHA256SUMS.txt)
 
           # 输出构建产物文件信息
-          ls -lh "$DIST/glMusic.zip" "$DIST/glMusic.dmg" "$DIST/SHA256SUMS.txt"
+          ls -lh "$DIST/OrcaMusic.zip" "$DIST/OrcaMusic.dmg" "$DIST/SHA256SUMS.txt"
           cat "$DIST/SHA256SUMS.txt"
 
       - name: Extract Release Notes from README
@@ -164,9 +197,9 @@ jobs:
         with:
           body_path: ${{ steps.notes.outputs.notes_path }}
           files: |
-            ${{ runner.temp }}/glMusic-dist/glMusic.zip
-            ${{ runner.temp }}/glMusic-dist/glMusic.dmg
-            ${{ runner.temp }}/glMusic-dist/SHA256SUMS.txt
+            ${{ runner.temp }}/OrcaMusic-dist/OrcaMusic.zip
+            ${{ runner.temp }}/OrcaMusic-dist/OrcaMusic.dmg
+            ${{ runner.temp }}/OrcaMusic-dist/SHA256SUMS.txt
 
       - name: Publish GitHub Release (Auto-generated Fallback)
         if: steps.notes.outputs.has_notes != 'true'
@@ -174,6 +207,6 @@ jobs:
         with:
           generate_release_notes: true
           files: |
-            ${{ runner.temp }}/glMusic-dist/glMusic.zip
-            ${{ runner.temp }}/glMusic-dist/glMusic.dmg
-            ${{ runner.temp }}/glMusic-dist/SHA256SUMS.txt
+            ${{ runner.temp }}/OrcaMusic-dist/OrcaMusic.zip
+            ${{ runner.temp }}/OrcaMusic-dist/OrcaMusic.dmg
+            ${{ runner.temp }}/OrcaMusic-dist/SHA256SUMS.txt
