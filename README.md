@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Release-v0.4.5-0071e3?style=flat-square" alt="Version" />
+  <img src="https://img.shields.io/badge/Release-v0.4.6-0071e3?style=flat-square" alt="Version" />
   <img src="https://img.shields.io/badge/Platform-macOS%2014.0%2B-black?style=flat-square&logo=apple" alt="Platform" />
   <img src="https://img.shields.io/badge/Language-Swift%205%20%2F%206-F05138?style=flat-square&logo=swift" alt="Language" />
   <img src="https://img.shields.io/badge/Framework-SwiftUI%20%2F%20Observation-0071e3?style=flat-square" alt="Framework" />
@@ -351,6 +351,21 @@ sudo xattr -dr com.apple.quarantine /Applications/OrcaMusic.app
 ---
 
 ## 📝 更新日志 (Release Notes)
+
+### [v0.4.6] - 2026-12-20
+#### 🐋 项目更名 OrcaMusic、macOS 14 最低支持与双工具链兼容
+- **🏷️ 全面更名为 OrcaMusic**：
+  - 工程、Scheme、源码目录、Bundle ID (`com.golove.OrcaMusic`)、缓存目录、备份后缀、App Intents 标识与文档全部同步更新，无旧命名残留。
+- **🖥️ macOS 14.0 最低支持**：
+  - 全部构建配置部署目标统一为 `MACOSX_DEPLOYMENT_TARGET = 14.0`；
+  - macOS 14 上窗口背景回退为 `.background(.thinMaterial)`（macOS 15+ 继续使用 `.containerBackground(..., for: .window)`）；
+  - MetricKit、`.glassEffect` 等较新 SDK API 按编译期能力检测启用或跳过。
+- **🧰 Xcode 16.2 与 Xcode 27 双工具链兼容**：
+  - 工程 `objectVersion` 调整为 77，补齐 Xcode 16.2 / Swift 5 无法自动合成的 SwiftUI 初始化器；
+  - 修复 Swift 6.2 下 MetricKit 协议遵循与默认 MainActor 隔离导致的 `Codable` conformance 隔离错误。
+- **🪟 弹层边界修复**：语言与主题选择框改用 `NSPopover` 并夹紧到主窗口内，不再越过应用左边界；独立 HostingController 显式注入 `ThemeManager` / `LanguageManager` 环境，修复点击语言时闪退。
+- **🖼️ Dock 图标**：AppIcon 全部尺寸应用 macOS 风格圆角遮罩。
+- **🔄 发布流程**：Release 工作流支持手动输入版本号，并在打包前强制校验 `Info.plist` 与 `x86_64`/`arm64` 两个 slice 的 `minos 14.0`。
 
 ### [v0.4.5] - 2026-12-14
 #### 🎛️ 可配置音源管理、30s 试听缓存隔离与 UI 架构精简
