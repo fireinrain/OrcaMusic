@@ -5,6 +5,11 @@ on:
     tags:
       - 'v*'
   workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version, for example 0.4.5'
+        required: true
+        default: '0.4.5'
 
 permissions:
   contents: write
@@ -54,9 +59,12 @@ jobs:
           xcode-select -p
 
       - name: Build Release
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
         run: |
           set -o pipefail
-          VERSION="${GITHUB_REF_NAME#v}"
+          VERSION="${RELEASE_VERSION:-${GITHUB_REF_NAME#v}}"
+          VERSION="${VERSION#v}"
           echo "Building version: $VERSION"
           xcodebuild \
             -project OrcaMusic.xcodeproj \
@@ -145,12 +153,17 @@ jobs:
       - name: Extract Release Notes from README
         id: notes
         shell: bash
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+          REF_NAME: ${{ github.ref_name }}
         run: |
           python3 - <<'PYEOF'
           import os, re, subprocess
 
-          tag = os.environ.get("GITHUB_REF_NAME", "").strip()
-          ver = tag.lstrip("vV")
+          explicit = os.environ.get("RELEASE_VERSION", "").strip().lstrip("vV")
+          ref_name = os.environ.get("REF_NAME", "").strip()
+          ver = explicit or (ref_name.lstrip("vV") if ref_name.lower().startswith("v") else "")
+          tag = f"v{ver}" if ver else ""
           notes_path = os.path.join(os.environ["RUNNER_TEMP"], "release_notes.md")
 
           with open("README.md", "r", encoding="utf-8") as f:
@@ -189,12 +202,16 @@ jobs:
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
               f.write(f"has_notes={'true' if has_notes else 'false'}\n")
               f.write(f"notes_path={notes_path}\n")
+              f.write(f"version={ver}\n")
+              f.write(f"tag={tag}\n")
           PYEOF
 
       - name: Publish GitHub Release (with README Notes)
         if: steps.notes.outputs.has_notes == 'true'
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ steps.notes.outputs.tag }}
+          name: OrcaMusic ${{ steps.notes.outputs.version }}
           body_path: ${{ steps.notes.outputs.notes_path }}
           files: |
             ${{ runner.temp }}/OrcaMusic-dist/OrcaMusic.zip
@@ -205,6 +222,8 @@ jobs:
         if: steps.notes.outputs.has_notes != 'true'
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ steps.notes.outputs.tag }}
+          name: OrcaMusic ${{ steps.notes.outputs.version }}
           generate_release_notes: true
           files: |
             ${{ runner.temp }}/OrcaMusic-dist/OrcaMusic.zip
