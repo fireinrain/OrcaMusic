@@ -19,6 +19,10 @@
   <img src="https://img.shields.io/badge/License-MIT-blue?style=flat-square" alt="License" />
 </p>
 
+<p align="center">
+  🌐 <a href="https://golove.github.io/glMusic/"><strong>官方网站</strong></a> · <a href="https://github.com/golove/glMusic/releases">下载最新版</a>
+</p>
+
 ---
 
 ## 📖 项目简介
