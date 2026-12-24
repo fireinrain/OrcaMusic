@@ -20,6 +20,8 @@ struct HistoryRowView: View {
         let isDownloading = DownloadManager.shared.isDownloading(song.id)
         let showActions = isHovered || isLiked || isDownloaded || isDownloading
 
+        GeometryReader { geo in
+        let cols = SongTableLayout.columns(totalWidth: geo.size.width, horizontalPadding: 28, trailingWidth: 250)
         HStack(spacing: 0) {
             ZStack {
                 if isCurrent {
@@ -47,33 +49,24 @@ struct HistoryRowView: View {
                         .foregroundStyle(isCurrent ? themeManager.accentColor : .primary)
                         .lineLimit(1)
 
-                    HStack(spacing: 6) {
-                        Button { player.toggleLike(for: song) } label: {
-                            Image(systemName: isLiked ? "heart.fill" : "heart")
-                                .font(.system(size: 11))
-                                .foregroundStyle(isLiked ? themeManager.accentColor : .secondary)
-                        }
-                        .buttonStyle(.plain)
+                    SongQualityBadge(song: song)
 
+                    HStack(spacing: 6) {
                         DownloadButton(song: song, iconSize: 11, hasContextMenu: false)
                     }
                     .opacity(showActions ? 1 : 0)
                     .allowsHitTesting(showActions)
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(width: cols.title, alignment: .leading)
 
-            Text(song.displayArtist)
-                .font(.system(size: 13))
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .frame(width: 160, alignment: .leading)
+            SongArtistCell(song: song)
+                .frame(width: cols.artist, alignment: .leading)
 
-            Text(song.displayAlbum)
-                .font(.system(size: 13))
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .frame(width: 150, alignment: .leading)
+            SongAlbumCell(song: song)
+                .frame(width: cols.album, alignment: .leading)
+
+            SongLikeCell(song: song)
 
             HStack(spacing: 6) {
                 Text(item.relativeTimeText)
@@ -145,6 +138,8 @@ struct HistoryRowView: View {
                 onDestructiveAction: onRemove
             )
         }
+        }
+        .frame(height: 48)
     }
 }
 

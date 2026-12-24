@@ -67,9 +67,20 @@ final class DownloadManager: NSObject, @unchecked Sendable {
     // MARK: - Init
 
     override init() {
-        let dir = AppPaths.baseDirectory(for: .documentDirectory).appendingPathComponent("Downloads", isDirectory: true)
+        // 下载目录放应用支持目录，避免启动读文稿文件夹触发系统授权弹窗
+        let dir = AppPaths.appSupportFile("Downloads")
         if !FileManager.default.fileExists(atPath: dir.path) {
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: nil)
+        }
+        // 旧版在文稿/Downloads 的文件一次性搬过来
+        let legacyDir = AppPaths.baseDirectory(for: .documentDirectory).appendingPathComponent("Downloads", isDirectory: true)
+        if let legacyFiles = try? FileManager.default.contentsOfDirectory(at: legacyDir, includingPropertiesForKeys: nil) {
+            for file in legacyFiles {
+                let dest = dir.appendingPathComponent(file.lastPathComponent)
+                if !FileManager.default.fileExists(atPath: dest.path) {
+                    try? FileManager.default.moveItem(at: file, to: dest)
+                }
+            }
         }
         self.downloadsDirectory = dir
 
@@ -274,6 +285,24 @@ final class DownloadManager: NSObject, @unchecked Sendable {
             }
         }.value
         self.replaceAllDownloadedSongs(filtered)
+    }
+
+    /// 给旧下载记录回填艺人/专辑 id，列表里才能点击跳转
+    func backfillArtistAlbumIds() async {
+        let missing = downloadedSongs.filter { $0.id > 0 && ($0.artistId == nil || $0.albumId == nil) }
+        guard !missing.isEmpty,
+              let details = try? await NetworkManager.shared.songDetail(ids: missing.map(\.id)) else { return }
+        let byId = Dictionary(details.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var changed = false
+        for song in missing {
+            guard let detail = byId[song.id] else { continue }
+            var updated = song
+            updated.artistId = detail.artists?.first?.id
+            updated.albumId = detail.album?.id
+            upsertDownloadedSong(updated)
+            changed = true
+        }
+        if changed { saveMetadata() }
     }
 
     func saveMetadata() {

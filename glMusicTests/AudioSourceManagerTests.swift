@@ -23,22 +23,22 @@ final class AudioSourceManagerTests: XCTestCase {
 
         let manager = AudioSourceManager(storageFileURL: fileURL, defaults: defaults, syncToNetwork: false)
         XCTAssertTrue(manager.autoUnblockEnabled)
-        XCTAssertEqual(manager.sources.count, 1)
-        XCTAssertTrue(manager.sources[0].isBuiltIn)
+        XCTAssertEqual(manager.sources.count, 2)
+        XCTAssertEqual(manager.sources[0].displayName, "七零喵")
 
         let added = try manager.addCustomHTTP(
             name: "测试源",
             baseURL: "https://example.com/api/",
             urlTemplate: "{baseURL}?id={id}&br={quality}"
         )
-        XCTAssertEqual(manager.sources.count, 2)
+        XCTAssertEqual(manager.sources.count, 3)
         XCTAssertEqual(manager.sources[0].id, added.id) // 新增置于首位
 
         manager.autoUnblockEnabled = false
 
         let reloaded = AudioSourceManager(storageFileURL: fileURL, defaults: defaults, syncToNetwork: false)
         XCTAssertFalse(reloaded.autoUnblockEnabled)
-        XCTAssertEqual(reloaded.sources.count, 2)
+        XCTAssertEqual(reloaded.sources.count, 3)
         XCTAssertEqual(reloaded.sources[0].displayName, "测试源")
         XCTAssertEqual(reloaded.sources[0].detailDescription, "{baseURL}?id={id}&br={quality}")
     }
@@ -106,20 +106,20 @@ final class AudioSourceManagerTests: XCTestCase {
         XCTAssertEqual(manager.sources.first?.id, imported.id)
 
         let sdkManager = AudioSourceManager.buildSDKManager(from: manager.sources)
-        XCTAssertEqual(sdkManager.sources.count, 2)
+        XCTAssertEqual(sdkManager.sources.count, 3)
         XCTAssertEqual(sdkManager.sources.first?.name, "示例测试音源")
 
         manager.toggleSource(id: imported.id)
         let afterToggle = AudioSourceManager.buildSDKManager(from: manager.sources)
-        XCTAssertEqual(afterToggle.sources.count, 1)
-        XCTAssertEqual(afterToggle.sources.first?.name, "GD音乐台")
+        XCTAssertEqual(afterToggle.sources.count, 2)
+        XCTAssertEqual(afterToggle.sources.first?.name, "七零喵")
 
         // Built-in source cannot be removed; custom source can
         manager.removeSource(id: UnblockSourceConfig.builtInGDId)
         XCTAssertTrue(manager.sources.contains(where: \.isBuiltIn))
 
         manager.removeSource(id: imported.id)
-        XCTAssertEqual(manager.sources.count, 1)
+        XCTAssertEqual(manager.sources.count, 2)
     }
 
     func testNetworkAPIHelperSpecsAndURLValidation() {

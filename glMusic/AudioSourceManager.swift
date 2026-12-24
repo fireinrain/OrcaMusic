@@ -18,11 +18,11 @@ nonisolated enum AudioSourceError: LocalizedError, Equatable {
     var errorDescription: String? {
         switch self {
         case .invalidURL:
-            return "请输入有效的 http 或 https 服务地址"
+            return "请输入有效的 http 或 https 服务地址".localized
         case .emptyScript:
-            return "脚本内容为空，无法导入"
+            return "脚本内容为空，无法导入".localized
         case .unreadableFile:
-            return "无法读取所选脚本文件"
+            return "无法读取所选脚本文件".localized
         }
     }
 }
@@ -43,6 +43,12 @@ nonisolated struct UnblockSourceConfig: Identifiable, Codable, Equatable, Sendab
 
     static let builtInGDId = UUID(uuidString: "00000000-0000-0000-0000-000000000001")!
     static let builtInGD = UnblockSourceConfig(id: builtInGDId, isEnabled: true, kind: .builtInGD)
+    static let builtInQLMId = UUID(uuidString: "00000000-0000-0000-0000-000000000002")!
+    static let builtInQLM = UnblockSourceConfig(
+        id: builtInQLMId,
+        isEnabled: true,
+        kind: .serverMatch(name: "七零喵", serverUrl: "https://api.qlm.org.cn")
+    )
 
     var isBuiltIn: Bool {
         if case .builtInGD = kind { return true }
@@ -171,7 +177,11 @@ final class AudioSourceManager {
         guard let data = try? Data(contentsOf: fileURL),
               let decoded = try? JSONDecoder().decode([UnblockSourceConfig].self, from: data),
               !decoded.isEmpty else {
-            return [.builtInGD]
+            return [.builtInQLM, .builtInGD]
+        }
+        // 内置七零喵源不在配置里时自动补到队列最前
+        if !decoded.contains(where: { $0.id == UnblockSourceConfig.builtInQLMId }) {
+            return [.builtInQLM] + decoded
         }
         return decoded
     }

@@ -125,6 +125,8 @@ enum HomeDataCache {
         let banners: [APIBanner]
         let playlists: [APIPlaylist]
         let newSongs: [APISong]
+        let artists: [APIArtistDetail]
+        let albums: [APIAlbumDetail]
     }
     static let store = TimedMemoryCache<Payload>(ttl: 300)
 }

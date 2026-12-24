@@ -10,6 +10,7 @@ import SwiftUI
 struct MenuBarView: View {
     @Environment(PlayerManager.self) private var player
     @Environment(ThemeManager.self) private var themeManager
+    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         let desktopLyrics = DesktopLyricsManager.shared
@@ -212,11 +213,30 @@ struct MenuBarView: View {
     }
 
     private func openMainWindow() {
-        NSApplication.shared.activate(ignoringOtherApps: true)
-        if let window = NSApplication.shared.windows.first(where: { !($0 is NSPanel) && $0.canBecomeMain }) {
-            window.makeKeyAndOrderFront(nil)
+        // 先关状态栏弹窗，否则它会挡住 App 激活与窗口还原
+        MenuBarIconManager.shared.popover?.close()
+
+        let app = NSApplication.shared
+        if app.isHidden {
+            app.unhide(nil)
+        }
+
+        // 主路径：SwiftUI openWindow 唤醒单窗口场景，
+        // 窗口被最小化时由系统还原（deminiaturize 在 App 非前台时常被吞掉）
+        openWindow(id: "main")
+
+        // 兜底：把仍处于最小化的主窗口逐个还原并置前
+        let candidates = app.windows.filter {
+            !($0 is NSPanel) && $0.canBecomeMain && $0.styleMask.contains(.titled)
+        }
+        for window in candidates where window.isMiniaturized {
             window.deminiaturize(nil)
         }
+        if let window = candidates.first(where: { $0.isVisible }) ?? candidates.first {
+            window.makeKeyAndOrderFront(nil)
+            window.orderFrontRegardless()
+        }
+        app.activate(ignoringOtherApps: true)
     }
 }
 

@@ -62,10 +62,7 @@ struct QueueRowView: View {
                     .foregroundStyle(isCurrent ? themeManager.accentColor : .primary)
                     .lineLimit(1)
 
-                Text(song.displayArtist)
-                    .font(.system(size: 10))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                SongArtistCell(song: song, fontSize: 10)
             }
 
             Spacer()

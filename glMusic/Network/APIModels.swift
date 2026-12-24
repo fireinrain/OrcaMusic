@@ -41,6 +41,9 @@ nonisolated struct APISong: Codable, Identifiable, Hashable, Sendable {
     let artists: [APIArtistBrief]?
     let album: APIAlbumBrief?
     let duration: Int?                   // duration in ms
+    var hiResTier: APIQualityTier?       // hr: Hi-Res
+    var losslessTier: APIQualityTier?    // sq: 无损
+    var highTier: APIQualityTier?        // h: 极高
 
     init(id: Int, name: String, artists: [APIArtistBrief]?, album: APIAlbumBrief?, duration: Int?) {
         self.id = id
@@ -58,6 +61,9 @@ nonisolated struct APISong: Codable, Identifiable, Hashable, Sendable {
         case alKey = "al"
         case duration
         case dtKey = "dt"
+        case hiResTier = "hr"
+        case losslessTier = "sq"
+        case highTier = "h"
     }
 
     init(from decoder: Decoder) throws {
@@ -70,6 +76,9 @@ nonisolated struct APISong: Codable, Identifiable, Hashable, Sendable {
             ?? container.decodeIfPresent(APIAlbumBrief.self, forKey: .album)
         duration = try container.decodeIfPresent(Int.self, forKey: .dtKey)
             ?? container.decodeIfPresent(Int.self, forKey: .duration)
+        hiResTier = try container.decodeIfPresent(APIQualityTier.self, forKey: .hiResTier)
+        losslessTier = try container.decodeIfPresent(APIQualityTier.self, forKey: .losslessTier)
+        highTier = try container.decodeIfPresent(APIQualityTier.self, forKey: .highTier)
     }
 
     func encode(to encoder: Encoder) throws {
@@ -79,6 +88,9 @@ nonisolated struct APISong: Codable, Identifiable, Hashable, Sendable {
         try container.encodeIfPresent(artists, forKey: .arKey)
         try container.encodeIfPresent(album, forKey: .alKey)
         try container.encodeIfPresent(duration, forKey: .dtKey)
+        try container.encodeIfPresent(hiResTier, forKey: .hiResTier)
+        try container.encodeIfPresent(losslessTier, forKey: .losslessTier)
+        try container.encodeIfPresent(highTier, forKey: .highTier)
     }
 
     var displayArtist: String {
@@ -96,6 +108,13 @@ nonisolated struct APISong: Codable, Identifiable, Hashable, Sendable {
         return names.isEmpty ? "未知艺人" : names.joined(separator: " / ")
     }
     var displayAlbum: String { album?.name ?? "" }
+    /// 最高可用音质标签：Hi-Res > 无损 > 320K，数据缺失时不显示
+    var qualityLabel: String? {
+        if hiResTier != nil { return "Hi-Res" }
+        if losslessTier != nil { return "无损" }
+        if let br = highTier?.br, br >= 320_000 { return "320K" }
+        return nil
+    }
     var coverUrl: String? { album?.picUrl?.httpsURL }
     var durationMs: Int { duration ?? 0 }
 
@@ -108,6 +127,10 @@ nonisolated struct APISong: Codable, Identifiable, Hashable, Sendable {
 
     func hash(into hasher: inout Hasher) { hasher.combine(id) }
     static func == (lhs: APISong, rhs: APISong) -> Bool { lhs.id == rhs.id }
+}
+
+nonisolated struct APIQualityTier: Codable, Hashable, Sendable {
+    let br: Int?
 }
 
 nonisolated struct APIArtistBrief: Codable, Identifiable, Hashable, Sendable {
@@ -253,12 +276,9 @@ nonisolated struct LyricLine: Identifiable, Equatable, Sendable {
             }
             return min(1.0, max(0.0, completedUnits / totalWordUnits))
         } else {
-            // 普通 LRC 智能演唱时长估算
-            let lineStart = time
-            let lineDur = max(0.8, duration > 0 ? duration : 3.5)
-            if currentTime < lineStart { return 0.0 }
-            if currentTime >= lineStart + lineDur { return 1.0 }
-            return min(1.0, max(0.0, (currentTime - lineStart) / lineDur))
+            // 行级歌词（无逐字数据）：整行高亮，不按行时长线性模拟逐字扫光，
+            // 估算进度与实际演唱对不上（与 iOS 版同一规则）
+            return currentTime >= time ? 1.0 : 0.0
         }
     }
 }

@@ -147,7 +147,7 @@
 			mainGroup = B5CEC674306682F800290625;
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
-				B5DFB61030A09D3C0012EA36 /* XCRemoteSwiftPackageReference "NeteaseCloudMusicAPI-Swift" */,
+				B5DFB61030A09D3C0012EA36 /* XCLocalSwiftPackageReference "Packages/NeteaseCloudMusicAPI-Swift" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = B5CEC67E306682F800290625 /* Products */;
@@ -329,7 +329,7 @@
 				CODE_SIGN_ENTITLEMENTS = glMusic/glMusic.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 10;
+				CURRENT_PROJECT_VERSION = 11;
 				DEAD_CODE_STRIPPING = YES;
 				DEVELOPMENT_TEAM = W759K5CJLJ;
 				ENABLE_APP_SANDBOX = NO;
@@ -342,7 +342,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 0.4.5;
+				MARKETING_VERSION = 0.4.6;
 				PRODUCT_BUNDLE_IDENTIFIER = com.golove.glMusic;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				REGISTER_APP_GROUPS = YES;
@@ -364,7 +364,7 @@
 				CODE_SIGN_ENTITLEMENTS = glMusic/glMusic.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 10;
+				CURRENT_PROJECT_VERSION = 11;
 				DEAD_CODE_STRIPPING = YES;
 				DEVELOPMENT_TEAM = W759K5CJLJ;
 				ENABLE_APP_SANDBOX = NO;
@@ -378,7 +378,7 @@
 					"@executable_path/../Frameworks",
 				);
 				LLVM_LTO = YES;
-				MARKETING_VERSION = 0.4.5;
+				MARKETING_VERSION = 0.4.6;
 				PRODUCT_BUNDLE_IDENTIFIER = com.golove.glMusic;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				REGISTER_APP_GROUPS = YES;
@@ -464,7 +464,7 @@
 /* Begin XCLocalSwiftPackageReference section */
 		B5DFB61030A09D3C0012EA36 /* XCLocalSwiftPackageReference "Packages/NeteaseCloudMusicAPI-Swift" */ = {
 			isa = XCLocalSwiftPackageReference;
-			relativePath = Packages/NeteaseCloudMusicAPI-Swift;
+			relativePath = "Packages/NeteaseCloudMusicAPI-Swift";
 		};
 /* End XCLocalSwiftPackageReference section */
 

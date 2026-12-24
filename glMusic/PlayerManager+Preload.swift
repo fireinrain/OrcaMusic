@@ -41,8 +41,6 @@ extension PlayerManager {
     func triggerPreloadNextSongIfNeeded() {
         if isPersonalFM {
             fetchMoreFMSongsIfNeeded()
-        } else if isInfiniteRoamingEnabled {
-            checkAndPrefetchInfiniteRoaming()
         }
 
         guard let nextSong = getNextSong(), nextSong.id != currentSong?.id else { return }

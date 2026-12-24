@@ -16,6 +16,7 @@ struct AlbumDetailView: View {
     @State private var album: APIAlbumDetail?
     @State private var songs: [APISong] = []
     @State private var isLoading = true
+    @State private var tableWidth: CGFloat = 0
 
     var body: some View {
         ScrollView {
@@ -38,6 +39,7 @@ struct AlbumDetailView: View {
                             )
                         }
                     }
+                    .measureTableWidth($tableWidth)
 
                     if let desc = album?.description, !desc.isEmpty {
                         ExpandableDescriptionView(title: "专辑介绍".localized, text: desc.localized)
@@ -64,12 +66,14 @@ struct AlbumDetailView: View {
                         DetailBackButton(onBack: onBack)
                     }
                     headerSection
-                        .padding(.top, 12)
                         .padding(.leading, onBack == nil ? 24 : 0)
                     Spacer()
                 }
-                SongTableHeader(showAlbum: false)
-            }
+                if !songs.isEmpty {
+                    SongTableHeader(showAlbum: false)
+                        .tableHeaderFrame(measuredWidth: tableWidth)
+                }
+            }  
             .background(.ultraThinMaterial)
             .zIndex(3)
         }

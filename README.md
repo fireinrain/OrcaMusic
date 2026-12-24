@@ -35,7 +35,7 @@
 
 <table>
   <tr>
-    <td><<img width="500" height="340" alt="Screenshot 2026-12-14 at 17 14 55" src="https://github.com/user-attachments/assets/b2e3eff2-054b-4012-86d2-89e8b2e0c209" />></td>
+    <td><img width="500" height="340" alt="Screenshot 2026-12-14 at 17 14 55" src="https://github.com/user-attachments/assets/b2e3eff2-054b-4012-86d2-89e8b2e0c209" /></td>
     <td><img width="500" height="340" alt="Screenshot 2026-12-14 at 17 21 11" src="https://github.com/user-attachments/assets/8369091d-c554-49f2-8e45-180cf5224db6" /></td>
   </tr>
   <tr>
@@ -46,7 +46,6 @@
     <td><img width="500" height="340" alt="Screenshot 2026-12-14 at 17 14 32" src="https://github.com/user-attachments/assets/6be7c0fd-a504-406b-8a6a-a86e7eb16b92" /></td>
     <td><img width="500" height="340" alt="Screenshot 2026-12-16 at 12 07 43" src="https://github.com/user-attachments/assets/499c6d02-a2c0-4393-968b-c304139a2d1b" /></td>
   </tr>
-  <tr>
 </table>
 
 
@@ -114,7 +113,7 @@
 - **官方毫秒级 YRC 逐字时间轴引擎**：
   - 自动对接网易云官方高级歌词接口，提取毫秒级 `yrc` 逐字时间轴数据；
   - 遇到长音拖拽时流光精准对齐，间奏停顿流光自动暂停，发音秒级同步点亮；
-  - 针对无逐字轴的标准歌词，内置基于字数与语速的自适应演唱时长估算算法。
+  - 针对无逐字轴的行级歌词，直接整行高亮，不按行时长模拟逐字扫光（估算进度与实际演唱对不上）。
 - **GPU 几何 Alpha 遮罩宽度裁剪（0 CoreText 排版重构）**：
   - 告别高频重构 `LinearGradient` 造成的着色器与文本反复排版开销；
   - 底层常驻静态暗色文本，顶层常驻静态主题色文本，仅由 CoreAnimation 改变顶层图层 Mask 几何宽度（附带 8pt 边缘平滑羽化），大幅消减 CPU 开销。
@@ -124,7 +123,7 @@
 - **歌词样式全功能自定义面板 (`LyricsStyleSettingsPopover`)**：
   - **排版对齐**：经典居左对齐 / 沉浸大幕居中对齐；
   - **字号规格**：标准 (24pt) / 放大 (30pt) / 巨幕 (36pt)；
-  - **动效模式**：实时逐字卡拉OK扫光 / 经典聚光灯聚焦；
+  - **逐字动效**：有逐字时间轴的歌实时卡拉OK扫光，行级歌词整行高亮；
   - **景深虚焦效果 (Depth Blur)**：采用原生对比度与透明度衰减，0 GPU 卷积滤镜损耗；
   - **双语翻译对照**：外语歌词中文对照自由开关；
   - **上下边缘渐隐**：顶部与底部 48~64pt 柔和羽化遮罩；
@@ -147,11 +146,10 @@
 - **真实仪器采样能耗基准 (Time Profiler Verified)**：
   > *注：以下性能基准数据基于 Apple Silicon (M 系列芯片) 环境下，使用 Xcode Instruments (Time Profiler) 进行真实场景采样测得。*
   - **主界面静置播放**：平均 CPU 占用率稳定在约 **6.2%**（主要为 CoreAudio 原生硬件解码开销）；
-  - **全屏动态逐字歌词展开**：平均 CPU 占用率稳定在约 **12% ~ 14%**（与 Apple Music 原生全屏歌词处于同一水准）；
-  - **全屏经典聚光灯模式**：平均 CPU 占用率稳定在约 **6% ~ 7%**。
+  - **全屏动态逐字歌词展开**：平均 CPU 占用率稳定在约 **12% ~ 14%**（与 Apple Music 原生全屏歌词处于同一水准）。
 - **自适应时间观察器分频 (Adaptive Tick Throttling)**：
-  - 在未打开歌词页面或选择聚光灯模式时，AVPlayer 时间广播自动降频至 **~3.3Hz（每 300ms 一次）**，消减 66% 主线程无意义唤醒；
-  - 仅在进入逐字歌词模式时以 10Hz 全频响应保障丝滑。
+  - 在未打开歌词页面时，AVPlayer 时间广播自动降频至 **~3.3Hz（每 300ms 一次）**，消减 66% 主线程无意义唤醒；
+  - 仅在逐字歌词扫光时以 10Hz 全频响应保障丝滑。
 - **1Hz 秒级时钟解耦**：
   - 播放时间文本解耦为独立的 `currentSecond: Int`，每秒仅排版计算 1 次，消减 90% 的字符串拼接。
 - **内存热缓存机制 (Hot Data Cache)**：

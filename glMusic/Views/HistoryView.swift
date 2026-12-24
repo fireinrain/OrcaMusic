@@ -15,6 +15,7 @@ struct HistoryView: View {
     @State private var historyManager = HistoryManager.shared
     @State private var searchText = ""
     @State private var showClearConfirm = false
+    @State private var tableWidth: CGFloat = 0
 
     init(selection: Binding<String?>? = nil) {
         self._selection = selection ?? .constant("history")
@@ -29,6 +30,29 @@ struct HistoryView: View {
             item.song.displayArtist.lowercased().contains(query) ||
             item.song.displayAlbum.lowercased().contains(query)
         }
+    }
+
+    private var tableHeader: some View {
+        VStack(spacing: 0) {
+            GeometryReader { geo in
+                let cols = SongTableLayout.columns(totalWidth: geo.size.width, horizontalPadding: 28, trailingWidth: 250)
+                HStack(spacing: 0) {
+                    Text("#").frame(width: 36, alignment: .center)
+                    Text("歌曲".localized).frame(width: cols.title - 10, alignment: .leading).padding(.leading, 10)
+                    Text("歌手".localized).frame(width: cols.artist, alignment: .leading)
+                    Text("专辑".localized).frame(width: cols.album, alignment: .leading)
+                    Text("喜欢".localized).frame(width: SongTableLayout.likeWidth, alignment: .leading)
+                    Text("播放时间".localized).frame(width: 120, alignment: .leading)
+                    Text("时长".localized).frame(width: 60, alignment: .trailing)
+                }
+                .padding(.horizontal, 28)
+            }
+            .frame(height: 16)
+            .font(.system(size: 11, weight: .medium))
+            .foregroundStyle(.secondary)
+            .padding(.top, 6)
+            .padding(.bottom, 6)
+        } 
     }
 
     var body: some View {
@@ -72,7 +96,7 @@ struct HistoryView: View {
                         )
                     }
                 }
-                .padding(.top, 4)
+                .measureTableWidth($tableWidth)
                 .padding(.bottom, 120)
             }
         }
@@ -124,22 +148,9 @@ struct HistoryView: View {
                         .padding(.horizontal, 28)
                         .padding(.bottom, 12)
 
-                    HStack(spacing: 0) {
-                        Text("#").frame(width: 36, alignment: .center)
-                        Text("歌曲".localized).frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 10)
-                        Text("歌手".localized).frame(width: 160, alignment: .leading)
-                        Text("专辑".localized).frame(width: 150, alignment: .leading)
-                        Text("播放时间".localized).frame(width: 120, alignment: .leading)
-                        Text("时长".localized).frame(width: 60, alignment: .trailing)
-                    }
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 28)
-                    .padding(.bottom, 6)
+                    tableHeader
+                        .tableHeaderFrame(measuredWidth: tableWidth, height: 28)
 
-                    Divider()
-                        .padding(.horizontal, 28)
-                        .opacity(0.4)
                 }
             }
             .background(.ultraThinMaterial)

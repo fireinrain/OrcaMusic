@@ -31,17 +31,18 @@ struct ArtistDetailView: View {
                         .frame(maxWidth: .infinity, minHeight: 200)
                 } else {
                     if !hotSongs.isEmpty {
-                        LazyVStack(spacing: 0) {
-                            ForEach(hotSongs.prefix(30).indexed()) { item in
-                                UnifiedSongRow(
-                                    song: item.element,
-                                    index: item.index + 1,
-                                    allSongs: hotSongs,
-                                    showArtist: false,
-                                    albumWidth: 180
-                                )
-                            }
+                        // 两列：左列前一半，右列后一半，按名次竖着读
+                        let songs = Array(hotSongs.prefix(30))
+                        let half = (songs.count + 1) / 2
+                        HStack(alignment: .top, spacing: 0) {
+                            songColumn(Array(songs.prefix(half)), startIndex: 0)
+                            Rectangle()
+                                .fill(Color.primary.opacity(0.08))
+                                .frame(width: 1)
+                                .padding(.vertical, 4)
+                            songColumn(Array(songs.dropFirst(half)), startIndex: half)
                         }
+                        .padding(.horizontal, 12)
                     }
 
                     if !albums.isEmpty {
@@ -77,12 +78,17 @@ struct ArtistDetailView: View {
                         .padding(.leading, onBack == nil ? 24 : 0)
                     Spacer()
                 }
-                .background(.ultraThinMaterial)
 
-                Divider()
-                    .padding(.horizontal, 24)
-                    .opacity(0.4)
+                if !hotSongs.isEmpty {
+                    HStack(spacing: 0) {
+                        columnHeader
+                        Color.clear.frame(width: 1, height: 1)
+                        columnHeader
+                    }
+                    .padding(.horizontal, 12)
+                }
             }
+            .background(.ultraThinMaterial)
         }
         .padding(.top, 6)
         .task {
@@ -97,6 +103,46 @@ struct ArtistDetailView: View {
             #endif
             await loadArtist()
         }
+    }
+
+    private var columnHeader: some View {
+        HStack(spacing: 0) {
+            Color.clear.frame(width: 36, height: 1)
+            Text("歌曲".localized)
+                .padding(.leading, 46)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Text("专辑".localized)
+                .frame(width: 130, alignment: .leading)
+            Text("喜欢".localized)
+                .frame(width: SongTableLayout.likeWidth, alignment: .leading)
+            Text("时长".localized)
+                .frame(width: 60, alignment: .trailing)
+        }
+        .font(.system(size: 12, weight: .medium))
+        .foregroundStyle(.secondary)
+        .padding(.leading, 12)
+        .padding(.trailing, 38)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity)
+    }
+
+    private func songColumn(_ songs: [APISong], startIndex: Int) -> some View {
+        VStack(spacing: 0) {
+            LazyVStack(spacing: 0) {
+                ForEach(Array(songs.enumerated()), id: \.element.id) { index, song in
+                    UnifiedSongRow(
+                        song: song,
+                        index: startIndex + index + 1,
+                        allSongs: hotSongs,
+                        showArtist: false,
+                        albumWidth: 130,
+                        horizontalPadding: 12
+                    )
+                }
+            }
+        }
+        .padding(.trailing, 26)
+        .frame(maxWidth: .infinity)
     }
 
     private var headerSection: some View {

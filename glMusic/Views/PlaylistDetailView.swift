@@ -15,6 +15,7 @@ struct PlaylistDetailView: View {
     @State private var playlist: APIPlaylist?
     @State private var songs: [APISong] = []
     @State private var isLoading = true
+    @State private var tableWidth: CGFloat = 0
 
     var body: some View {
         ScrollView {
@@ -29,6 +30,7 @@ struct PlaylistDetailView: View {
                         UnifiedSongRow(song: item.element, index: item.index + 1, allSongs: songs)
                     }
                 }
+                .measureTableWidth($tableWidth)
                 .padding(.bottom, 80)
             }
         }
@@ -39,12 +41,14 @@ struct PlaylistDetailView: View {
                         DetailBackButton(onBack: onBack)
                     }
                     headerSection
-                        .padding(.top, 12)
                         .padding(.leading, onBack == nil ? 24 : 0)
                         .padding(.trailing, 24)
                 }
-                SongTableHeader()
-            }
+                if !songs.isEmpty {
+                    SongTableHeader()
+                        .tableHeaderFrame(measuredWidth: tableWidth)
+                }
+            } 
             .background(.ultraThinMaterial)
             .zIndex(1)
         }

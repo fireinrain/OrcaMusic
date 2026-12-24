@@ -34,6 +34,10 @@ struct UnifiedSongRow: View {
         let isDownloading = DownloadManager.shared.isDownloading(song.id)
         let showActions = isHovered || isLiked || isDownloaded || isDownloading
 
+        GeometryReader { geo in
+        let cols = SongTableLayout.columns(totalWidth: geo.size.width, horizontalPadding: horizontalPadding,
+                                           trailingWidth: 130, showArtist: showArtist, showAlbum: showAlbum,
+                                           fixedArtistWidth: artistWidth, fixedAlbumWidth: albumWidth)
         HStack(spacing: 0) {
             // MARK: - 序号 / 播放指示器
             if let idx = index {
@@ -67,42 +71,31 @@ struct UnifiedSongRow: View {
                         .foregroundStyle(isCurrent ? themeManager.accentColor : .primary)
                         .lineLimit(1)
 
+                    SongQualityBadge(song: song)
+
                     // 保持固定布局占位，仅透明度切换，避免滚动过程中的文本重排与布局抖动 (Layout Thrashing)
                     HStack(spacing: 6) {
-                        Button {
-                            player.toggleLike(for: song)
-                        } label: {
-                            Image(systemName: isLiked ? "heart.fill" : "heart")
-                                .font(.system(size: 11))
-                                .foregroundStyle(isLiked ? themeManager.accentColor : .secondary)
-                        }
-                        .buttonStyle(.plain)
-
                         DownloadButton(song: song, iconSize: 11, hasContextMenu: false)
                     }
                     .opacity(showActions ? 1 : 0)
                     .allowsHitTesting(showActions)
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(width: cols.title, alignment: .leading)
 
             // MARK: - 歌手名
             if showArtist {
-                Text(song.displayArtist)
-                    .font(.system(size: 13))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .frame(width: artistWidth, alignment: .leading)
+                SongArtistCell(song: song)
+                    .frame(width: cols.artist, alignment: .leading)
             }
 
             // MARK: - 专辑名
             if showAlbum {
-                Text(song.displayAlbum)
-                    .font(.system(size: 13))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .frame(width: albumWidth, alignment: .leading)
+                SongAlbumCell(song: song)
+                    .frame(width: cols.album, alignment: .leading)
             }
+
+            SongLikeCell(song: song)
 
             // MARK: - 时长
             Text(song.durationText)
@@ -151,5 +144,7 @@ struct UnifiedSongRow: View {
                 onDestructiveAction: onDeleteFromPlaylist
             )
         }
+        }
+        .frame(height: 48)
     }
 }

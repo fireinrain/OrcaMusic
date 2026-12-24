@@ -19,6 +19,8 @@ struct DownloadedSongRow: View {
     var body: some View {
         let isPlaying = player.currentSong?.id == song.id
 
+        GeometryReader { geo in
+        let cols = SongTableLayout.columns(totalWidth: geo.size.width, horizontalPadding: 24, trailingWidth: 280)
         HStack(spacing: 0) {
             ZStack {
                 if isPlaying {
@@ -46,16 +48,7 @@ struct DownloadedSongRow: View {
                         .foregroundStyle(isPlaying ? themeManager.accentColor : .primary)
                         .lineLimit(1)
 
-                    if isHovered || player.isLiked(song.id) {
-                        Button {
-                            player.toggleLike(for: song.asAPISong)
-                        } label: {
-                            Image(systemName: player.isLiked(song.id) ? "heart.fill" : "heart")
-                                .font(.system(size: 11))
-                                .foregroundStyle(player.isLiked(song.id) ? themeManager.accentColor : .secondary)
-                        }
-                        .buttonStyle(.plain)
-                    }
+                    SongQualityBadge(label: song.qualityLabel)
 
                     if song.isLocal {
                         Text("本地".localized)
@@ -73,19 +66,15 @@ struct DownloadedSongRow: View {
                     }
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(width: cols.title, alignment: .leading)
 
-            Text(song.artist)
-                .font(.system(size: 13))
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .frame(width: 150, alignment: .leading)
+            SongArtistCell(song: song.asAPISong)
+                .frame(width: cols.artist, alignment: .leading)
 
-            Text(song.album)
-                .font(.system(size: 13))
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .frame(width: 150, alignment: .leading)
+            SongAlbumCell(song: song.asAPISong)
+                .frame(width: cols.album, alignment: .leading)
+
+            SongLikeCell(song: song.asAPISong)
 
             Text(song.fileSizeText)
                 .font(.system(size: 11).monospacedDigit())
@@ -151,5 +140,7 @@ struct DownloadedSongRow: View {
                 Label((song.isLocal ? "从资料库移除" : "删除已下载文件").localized, systemImage: "trash")
             }
         }
+        }
+        .frame(height: 48)
     }
 }

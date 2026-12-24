@@ -6,6 +6,7 @@
 //
 
 import SwiftUI
+import AppKit
 import NeteaseCloudMusicAPI
 
 struct DesktopLyricsView: View {
@@ -14,7 +15,8 @@ struct DesktopLyricsView: View {
     @State private var resizeStartSize: CGSize?
 
     var body: some View {
-        let showControls = (isHovered || manager.isShowingSettings) && !manager.isLocked
+        // 按钮一直显示（磨砂半透明）；锁定时两种背景都全隐藏、鼠标穿透
+        let showControls = !manager.isLocked
         ZStack {
             panelBackground
 
@@ -32,6 +34,7 @@ struct DesktopLyricsView: View {
                 }
                 .padding(.horizontal, 8)
                 .padding(.top, 4)
+                .opacity(manager.backgroundStyle == .frosted ? 0.5 : 1.0)
                 .transition(.opacity)
             }
 
@@ -71,15 +74,20 @@ struct DesktopLyricsView: View {
             .allowsHitTesting(isHovered && !manager.isLocked)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .onHover { hovering in
-            guard !manager.isLocked else {
-                if isHovered { isHovered = false }
-                return
+        // 裁掉毛玻璃材质在四角溢出的尖角，阴影放在裁剪外按圆角形状投
+        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        // SwiftUI onHover 在非激活悬浮面板里不触发，改用原生 tracking area 检测进出
+        .background(
+            HoverTrackingView { hovering in
+                guard !manager.isLocked else {
+                    if isHovered { isHovered = false }
+                    return
+                }
+                withAnimation(.easeInOut(duration: 0.18)) {
+                    isHovered = hovering
+                }
             }
-            withAnimation(.easeInOut(duration: 0.18)) {
-                isHovered = hovering
-            }
-        }
+        )
         .onChange(of: manager.isLocked) { _, locked in
             if locked {
                 isHovered = false
@@ -106,39 +114,71 @@ struct DesktopLyricsView: View {
             }
 
         case .frosted:
-            // 晶透磨砂毛玻璃模式 (默认经典，支持实时透明度调节)
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .fill(.ultraThinMaterial)
+            // 磨砂：原生 NSVisualEffectView 背景模糊（SwiftUI material 在悬浮面板里四角溢出尖角且裁不掉）
+            FrostedBackgroundView()
                 .overlay(
                     RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .fill(Color.black.opacity(manager.backgroundOpacity))
+                        .fill(Color.black.opacity(0.12))
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: 18, style: .continuous)
                         .stroke(Color.white.opacity(isHovered && !manager.isLocked ? 0.22 : 0.08), lineWidth: 1)
                 )
-                .shadow(color: .black.opacity(0.35), radius: 10, y: 4)
-
-        case .dark:
-            // 高对比深黑模式
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .fill(Color.black.opacity(manager.backgroundOpacity))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .stroke(Color.white.opacity(0.15), lineWidth: 1)
-                )
-                .shadow(color: .black.opacity(0.4), radius: 12, y: 4)
-
-        case .light:
-            // 透亮浅白模式
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .fill(Color.white.opacity(manager.backgroundOpacity))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .stroke(Color.black.opacity(0.12), lineWidth: 1)
-                )
-                .shadow(color: .black.opacity(0.2), radius: 10, y: 4)
         }
+    }
+}
+
+private struct FrostedBackgroundView: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.material = .hudWindow
+        view.blendingMode = .behindWindow
+        view.state = .active
+        view.appearance = NSAppearance(named: .darkAqua)
+        view.wantsLayer = true
+        view.layer?.cornerRadius = 18
+        view.layer?.cornerCurve = .continuous
+        view.layer?.masksToBounds = true
+        return view
+    }
+
+    func updateNSView(_ view: NSVisualEffectView, context: Context) {}
+}
+
+private struct HoverTrackingView: NSViewRepresentable {
+    let onHover: (Bool) -> Void
+
+    func makeNSView(context: Context) -> TrackingNSView {
+        let view = TrackingNSView()
+        view.onHover = onHover
+        return view
+    }
+
+    func updateNSView(_ view: TrackingNSView, context: Context) {
+        view.onHover = onHover
+    }
+
+    final class TrackingNSView: NSView {
+        var onHover: ((Bool) -> Void)?
+        private var trackingArea: NSTrackingArea?
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func updateTrackingAreas() {
+            super.updateTrackingAreas()
+            if let trackingArea { removeTrackingArea(trackingArea) }
+            let area = NSTrackingArea(
+                rect: bounds,
+                options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+                owner: self,
+                userInfo: nil
+            )
+            addTrackingArea(area)
+            trackingArea = area
+        }
+
+        override func mouseEntered(with event: NSEvent) { onHover?(true) }
+        override func mouseExited(with event: NSEvent) { onHover?(false) }
     }
 }
 
@@ -147,6 +187,8 @@ private struct DesktopHoverControlBar: View {
     @Environment(PlayerManager.self) private var player
     @Environment(ThemeManager.self) private var themeManager
 
+    private var lockedOnly: Bool { false }
+
     var body: some View {
         HStack(spacing: 12) {
             // 拖拽手柄指示
@@ -154,6 +196,7 @@ private struct DesktopHoverControlBar: View {
                 .font(.system(size: 11))
                 .foregroundStyle(.white.opacity(0.65))
                 .help("按住任意空白处或手柄即可拖动窗口".localized)
+                .opacity(lockedOnly ? 0 : 1)
 
             Spacer()
 
@@ -166,18 +209,22 @@ private struct DesktopHoverControlBar: View {
             ) {
                 player.previous()
             }
+            .opacity(lockedOnly ? 0 : 1)
+            .allowsHitTesting(!lockedOnly)
 
+            // 悬浮面板里 symbolEffect 形态演变会卡住不换图标，桌面歌词这里不用动效、按状态重建
             AppleMusicPlaybackButton(
                 systemName: player.isPlaying ? "pause.fill" : "play.fill",
                 fontSize: 15,
                 foregroundStyle: themeManager.accentColor,
-                direction: .center,
-                isMorphing: true
+                direction: .center
             ) {
-                withAnimation(.easeInOut(duration: 0.2)) {
-                    player.togglePlay()
-                }
+                player.togglePlay()
             }
+            .frame(width: 18, height: 18)
+            .opacity(lockedOnly ? 0 : 1)
+            .allowsHitTesting(!lockedOnly)
+            .id(player.isPlaying)
 
             AppleMusicPlaybackButton(
                 systemName: "forward.fill",
@@ -187,10 +234,12 @@ private struct DesktopHoverControlBar: View {
             ) {
                 player.next()
             }
+            .opacity(lockedOnly ? 0 : 1)
+            .allowsHitTesting(!lockedOnly)
 
             Divider()
                 .frame(height: 10)
-                .opacity(0.3)
+                .opacity(lockedOnly ? 0 : 0.3)
 
             // 字号调节
             Button { manager.decreaseFontSize() } label: {
@@ -200,6 +249,8 @@ private struct DesktopHoverControlBar: View {
             }
             .buttonStyle(.plain)
             .help("调小字号".localized)
+            .opacity(lockedOnly ? 0 : 1)
+            .allowsHitTesting(!lockedOnly)
 
             Button { manager.increaseFontSize() } label: {
                 Text("A+")
@@ -208,10 +259,12 @@ private struct DesktopHoverControlBar: View {
             }
             .buttonStyle(.plain)
             .help("调大字号".localized)
+            .opacity(lockedOnly ? 0 : 1)
+            .allowsHitTesting(!lockedOnly)
 
             Divider()
                 .frame(height: 10)
-                .opacity(0.3)
+                .opacity(lockedOnly ? 0 : 0.3)
 
             // MARK: - 样式与背景调节
             Button {
@@ -223,14 +276,16 @@ private struct DesktopHoverControlBar: View {
             }
             .buttonStyle(.plain)
             .help("个性化桌面歌词背景与外观设置".localized)
+            .opacity(lockedOnly ? 0 : 1)
+            .allowsHitTesting(!lockedOnly)
 
             // 锁定按钮
             Button {
-                manager.lock()
+                manager.toggleLock()
             } label: {
-                Image(systemName: "lock.open.fill")
+                Image(systemName: manager.isLocked ? "lock.fill" : "lock.open.fill")
                     .font(.system(size: 11))
-                    .foregroundStyle(.white.opacity(0.85))
+                    .foregroundStyle(manager.isLocked ? themeManager.accentColor : .white.opacity(0.85))
             }
             .buttonStyle(.plain)
             .help("锁定桌面歌词 (锁定后鼠标穿透不触发任何事件，需在应用内或按 ⇧⌘L 解锁)".localized)
@@ -245,7 +300,11 @@ private struct DesktopHoverControlBar: View {
             }
             .buttonStyle(.plain)
             .help("隐藏桌面歌词 (⇧⌘D)".localized)
+            .opacity(lockedOnly ? 0 : 1)
+            .allowsHitTesting(!lockedOnly)
         }
+        .frame(height: 20)
+        .animation(.easeInOut(duration: 0.18), value: lockedOnly)
         .padding(.horizontal, 14)
         .padding(.top, 4)
     }

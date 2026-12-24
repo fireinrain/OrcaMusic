@@ -20,6 +20,26 @@ extension NetworkManager {
                              extract: { (r: TopArtistsResponse) in r.artists ?? [] })
     }
 
+    /// 按地区查歌手（日韩 = 日本+韩国合并交错）
+    func artistsByAreas(_ areas: [ArtistArea], limit: Int = 30) async throws -> [APIArtistDetail] {
+        var lists: [[APIArtistDetail]] = []
+        for area in areas {
+            let list = try await cachedList("artists_area_\(area.rawValue)_\(limit)", ttl: 600,
+                                 request: { try await self.client.artistList(area: area, type: .all, limit: limit) },
+                                 extract: { (r: TopArtistsResponse) in r.artists ?? [] })
+            lists.append(list)
+        }
+        guard lists.count > 1 else { return lists.first ?? [] }
+        var merged: [APIArtistDetail] = []
+        var seen: Set<Int> = []
+        for i in 0..<(lists.map(\.count).max() ?? 0) {
+            for list in lists where i < list.count {
+                if seen.insert(list[i].id).inserted { merged.append(list[i]) }
+            }
+        }
+        return Array(merged.prefix(limit))
+    }
+
     func artistDetail(id: Int, forceRefresh: Bool = false) async throws -> ArtistDetailResponse {
         try await cachedValue("artist_detail_\(id)", ttl: 600, forceRefresh: forceRefresh,
                               request: { try await self.client.artists(id: id) },

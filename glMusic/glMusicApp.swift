@@ -18,6 +18,9 @@ struct GlMusicApp: App {
     init() {
         guard !AppPaths.isPreview else { return }
         setupURLCache()
+        // 启动即初始化音源管理器，把换源配置同步给 NetworkManager
+        // （否则没打开过音源设置页时换源一直是关闭状态）
+        Task { @MainActor in _ = AudioSourceManager.shared }
         if !AppPaths.isRunningTests {
             PerformanceMetricsManager.shared.startMonitoring()
         }
@@ -32,7 +35,9 @@ struct GlMusicApp: App {
     }
 
     var body: some Scene {
-        WindowGroup {
+        // 单窗口场景：状态栏按钮可用 openWindow(id:) 唤醒主界面，
+        // 窗口被最小化时系统会负责还原（AppKit deminiaturize 在 App 非前台时常被吞）
+        Window("glMusic", id: "main") {
             ContentView()
                 .environment(playerManager)
                 .environment(themeManager)
@@ -194,9 +199,9 @@ struct GlMusicApp: App {
                         themeManager.select(theme)
                     } label: {
                         if themeManager.currentTheme == theme {
-                            Text("✓ \(theme.rawValue) (\(theme.englishName))")
+                            Text("✓ \(theme.localizedName)")
                         } else {
-                            Text("   \(theme.rawValue) (\(theme.englishName))")
+                            Text("   \(theme.localizedName)")
                         }
                     }
                 }

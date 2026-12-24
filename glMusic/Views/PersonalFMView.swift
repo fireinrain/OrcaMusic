@@ -54,7 +54,7 @@ struct PersonalFMView: View {
 
                 Spacer()
 
-                if let current = player.currentSong {
+                if let current = player.currentSong, player.isPersonalFM {
                     // 唱片与封面主体 (纯 GPU 硬件渲染动效，0% CPU 开销)
                     HStack(spacing: 48) {
                         FMVinylRecordView(song: current)
@@ -216,7 +216,8 @@ struct PersonalFMView: View {
         }
         .onAppear {
             player.isPersonalFMViewVisible = true
-            if !player.isPersonalFM {
+            if !player.isPersonalFM && !player.isPlaying {
+                // 没在播歌才自动开 FM；正在播非 FM 的歌不打断，点播放按钮才切换
                 player.startPersonalFM()
             }
         }
@@ -229,7 +230,7 @@ struct PersonalFMView: View {
 
     private func handleTrash() {
         if let current = player.currentSong {
-            trashToastText = String(format: "已移至垃圾桶，将减少此类推荐".localized, current.name)
+            trashToastText = "已将「%@」移至垃圾桶，将减少此类推荐".localized(with: current.name)
         } else {
             trashToastText = "已移至垃圾桶，将减少此类推荐".localized
         }

@@ -107,28 +107,6 @@ enum LyricsFontSize: String, CaseIterable, Identifiable {
     }
 }
 
-/// 歌词动效模式
-enum LyricsAnimationMode: String, CaseIterable, Identifiable {
-    case karaoke = "karaoke"
-    case spotlight = "spotlight"
-
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .karaoke: return "逐字动效".localized
-        case .spotlight: return "聚光灯".localized
-        }
-    }
-
-    var iconName: String {
-        switch self {
-        case .karaoke: return "sparkles"
-        case .spotlight: return "light.beacon.max"
-        }
-    }
-}
-
 /// 歌词显示样式持久化管理器
 @Observable @MainActor
 final class LyricsStyleManager {
@@ -142,10 +120,6 @@ final class LyricsStyleManager {
         didSet { UserDefaults.standard.set(fontSize.rawValue, forKey: "lyrics_font_size") }
     }
 
-    var animationMode: LyricsAnimationMode {
-        didSet { UserDefaults.standard.set(animationMode.rawValue, forKey: "lyrics_animation_mode") }
-    }
-
     var isDepthBlurEnabled: Bool {
         didSet { UserDefaults.standard.set(isDepthBlurEnabled, forKey: "lyrics_depth_blur") }
     }
@@ -154,14 +128,6 @@ final class LyricsStyleManager {
         didSet { UserDefaults.standard.set(isTranslationEnabled, forKey: "lyrics_show_translation") }
     }
 
-    var isFluidMotionEnabled: Bool {
-        didSet { UserDefaults.standard.set(isFluidMotionEnabled, forKey: "lyrics_fluid_mesh") }
-    }
-
-    /// 歌词时间轴微调偏移量（毫秒）：正数延后显示，负数提前显示
-    var lyricOffsetMs: Double {
-        didSet { UserDefaults.standard.set(lyricOffsetMs, forKey: "lyrics_offset_ms") }
-    }
 
     private init() {
         let alignRaw = UserDefaults.standard.string(forKey: "lyrics_alignment") ?? LyricsAlignment.leading.rawValue
@@ -170,14 +136,8 @@ final class LyricsStyleManager {
         let sizeRaw = UserDefaults.standard.string(forKey: "lyrics_font_size") ?? LyricsFontSize.standard.rawValue
         self.fontSize = LyricsFontSize(rawValue: sizeRaw) ?? .standard
 
-        let modeRaw = UserDefaults.standard.string(forKey: "lyrics_animation_mode")
-            ?? LyricsAnimationMode.karaoke.rawValue
-        self.animationMode = LyricsAnimationMode(rawValue: modeRaw) ?? .karaoke
-
         self.isDepthBlurEnabled = UserDefaults.standard.object(forKey: "lyrics_depth_blur") as? Bool ?? true
         self.isTranslationEnabled = UserDefaults.standard.object(forKey: "lyrics_show_translation") as? Bool ?? true
-        self.isFluidMotionEnabled = UserDefaults.standard.object(forKey: "lyrics_fluid_mesh") as? Bool ?? true
-        self.lyricOffsetMs = UserDefaults.standard.double(forKey: "lyrics_offset_ms")
     }
 }
 

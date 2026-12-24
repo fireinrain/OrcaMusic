@@ -60,7 +60,6 @@ struct LyricsScrollAreaView: View {
                                     LyricLineRowView(
                                         line: item.element,
                                         isActive: isActive,
-                                        animationMode: styleManager.animationMode,
                                         alignment: styleManager.alignment,
                                         fontSize: styleManager.fontSize,
                                         isTranslationEnabled: styleManager.isTranslationEnabled,
@@ -215,10 +214,8 @@ struct LyricsScrollAreaView: View {
 // MARK: - Isolated Lyric Line Row View (消除全列表重复重绘与高斯模糊突发开销，支持 Equatable 快速跳过)
 
 private struct LyricLineRowView: View, Equatable {
-    @Environment(ThemeManager.self) private var themeManager
     let line: LyricLine
     let isActive: Bool
-    let animationMode: LyricsAnimationMode
     let alignment: LyricsAlignment
     let fontSize: LyricsFontSize
     let isTranslationEnabled: Bool
@@ -231,7 +228,6 @@ private struct LyricLineRowView: View, Equatable {
         lhs.line.text == rhs.line.text &&
         lhs.line.translation == rhs.line.translation &&
         lhs.isActive == rhs.isActive &&
-        lhs.animationMode == rhs.animationMode &&
         lhs.alignment == rhs.alignment &&
         lhs.fontSize == rhs.fontSize &&
         lhs.isTranslationEnabled == rhs.isTranslationEnabled &&
@@ -251,13 +247,14 @@ private struct LyricLineRowView: View, Equatable {
         }()
 
         VStack(alignment: alignment.horizontalAlignment, spacing: 4) {
-            if isActive && animationMode == .karaoke {
+            if isActive {
                 // 仅活跃行独立订阅 currentTime 扫光，99% 普通行 0 CPU 损耗
                 ActiveKaraokeLyricLineView(
                     line: line,
                     font: font,
                     textAlignment: alignment.textAlignment,
-                    inactiveColor: isHovered ? Color.white.opacity(0.85) : Color.white.opacity(depthOpacity)
+                    // 活跃行底色保持灰色，唱到的部分变白；行级歌词整行变白
+                    inactiveColor: isHovered ? Color.white.opacity(0.55) : Color.white.opacity(isDepthBlurEnabled ? 0.35 : 0.45)
                 )
                 .scaleEffect(
                     1.025,
@@ -268,13 +265,7 @@ private struct LyricLineRowView: View, Equatable {
                     .font(font)
                     .multilineTextAlignment(alignment.textAlignment)
                     .foregroundStyle(
-                        isActive
-                            ? AnyShapeStyle(themeManager.lyricSoftGradient)
-                            : AnyShapeStyle(isHovered ? Color.white.opacity(0.85) : Color.white.opacity(depthOpacity))
-                    )
-                    .scaleEffect(
-                        isActive ? 1.02 : 1.0,
-                        anchor: alignment == .center ? .center : .leading
+                        isHovered ? Color.white.opacity(0.85) : Color.white.opacity(depthOpacity)
                     )
             }
 
@@ -318,8 +309,7 @@ private struct ActiveKaraokeLyricLineView: View {
     let inactiveColor: Color
 
     var body: some View {
-        let offsetSec = LyricsStyleManager.shared.lyricOffsetMs / 1000.0
-        let rawProgress = line.progress(at: max(0, player.currentTime - offsetSec))
+        let rawProgress = line.progress(at: player.currentTime)
         let lineProgress = (rawProgress > 0 && rawProgress < 1) ? (rawProgress * 200).rounded() / 200 : rawProgress
         KaraokeLyricLineView(
             text: line.text,
@@ -327,7 +317,9 @@ private struct ActiveKaraokeLyricLineView: View {
             progress: lineProgress,
             font: font,
             textAlignment: textAlignment,
-            inactiveColor: inactiveColor
+            inactiveColor: inactiveColor,
+            words: line.words,
+            currentTime: player.currentTime
         )
     }
 }

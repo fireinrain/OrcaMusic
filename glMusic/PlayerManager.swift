@@ -82,9 +82,12 @@ final class PlayerManager {
     var currentLyricIndex: Int = 0
     var isLoadingLyrics: Bool = false
     var likedSongIds: Set<Int> = []
+    /// 未登录时点红心的歌曲先存本地，登录后同步到网易云
+    var localLikedSongs: [APISong] = []
+    /// 真实账号是否已登录（游客 cookie 不算，isLoggedIn 只看 cookie 会误判）
+    var isAccountLoggedIn = false
     var playlist: [APISong] = []
     var currentIndex: Int = -1
-    var isInfiniteRoamingEnabled: Bool = true
     var isPersonalFM: Bool = false
     var currentPlaylistId: Int?
 
@@ -103,10 +106,8 @@ final class PlayerManager {
     @ObservationIgnored var crossfadingTargetSong: APISong?
     @ObservationIgnored var crossfadingTargetItem: AVPlayerItem?
 
-    @ObservationIgnored var isFetchingRoamingSongs: Bool = false
     @ObservationIgnored var isFetchingFMSongs: Bool = false
     @ObservationIgnored var lastFmFetchTime: Date = .distantPast
-    @ObservationIgnored var lastRoamingFetchTime: Date = .distantPast
 
     @ObservationIgnored var player = AVPlayer()
     @ObservationIgnored var timeObserver: Any?
@@ -199,6 +200,8 @@ final class PlayerManager {
         )
         self.userDefaults = resolvedDefaults
         Self.shared = self
+        self.localLikedSongs = LocalLikedSongsStore.load(from: resolvedDefaults)
+        self.likedSongIds = Set(self.localLikedSongs.map(\.id))
 
         guard !Self.isPreview else { return }
 
@@ -216,9 +219,6 @@ final class PlayerManager {
         self.isCrossfadeEnabled = resolvedDefaults.bool(forKey: "player_crossfade_enabled_v2")
         let savedCrossfade = resolvedDefaults.double(forKey: "player_crossfade_duration")
         if savedCrossfade > 0 { self.crossfadeDuration = savedCrossfade }
-        if resolvedDefaults.object(forKey: "isInfiniteRoamingEnabled") != nil {
-            self.isInfiniteRoamingEnabled = resolvedDefaults.bool(forKey: "isInfiniteRoamingEnabled")
-        }
 
         setupTimeObserver()
         setupEndObserver()

@@ -32,7 +32,6 @@ extension DesktopLyricsManager {
         self.windowHeight = defaultHeight
         self.fontSize = 22.0
         self.backgroundStyle = .frosted
-        self.backgroundOpacity = 0.35
         saveCurrentFrame()
         if let sPanel = settingsPanel { positionSettingsPanel(sPanel) }
     }
@@ -76,7 +75,7 @@ extension DesktopLyricsManager {
     func showSettingsPanel() {
         if let existing = settingsPanel {
             positionSettingsPanel(existing)
-            existing.orderFront(nil)
+            existing.makeKeyAndOrderFront(nil)
             return
         }
 
@@ -87,17 +86,21 @@ extension DesktopLyricsManager {
         .environment(LanguageManager.shared)
 
         let panel = Self.makeFloatingPanel(
-            rect: NSRect(x: 0, y: 0, width: 320, height: 345),
+            rect: NSRect(x: 0, y: 0, width: 320, height: 285),
             styleMask: [.borderless, .nonactivatingPanel],
             level: .floating + 1,
             hasShadow: true,
+            // 设置面板不能拖背景移动窗口，否则拖动条的拖动会被窗口拖动抢走；
+            // 且必须能成为 key window，否则 Slider 拖不动
+            movableByBackground: false,
+            allowsKeyWindow: true,
             rootView: contentView
         )
         panel.hidesOnDeactivate = false
 
         self.settingsPanel = panel
         positionSettingsPanel(panel)
-        panel.orderFront(nil)
+        panel.makeKeyAndOrderFront(nil)
     }
 
     func positionSettingsPanel(_ panel: NSPanel) {
@@ -120,7 +123,9 @@ extension DesktopLyricsManager {
 
     func updatePanelLockState() {
         guard let panel else { return }
+        // 锁定后两种背景都全穿透、控件全隐藏，解锁走应用内或 ⇧⌘L
         panel.ignoresMouseEvents = isLocked
+        panel.isMovableByWindowBackground = !isLocked
         if isLocked { closeSettings() }
     }
 }

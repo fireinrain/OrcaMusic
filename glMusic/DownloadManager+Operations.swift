@@ -138,7 +138,9 @@ extension DownloadManager {
                 localCoverName: coverFileName,
                 localLyricName: lyricFileName,
                 fileSize: 0,
-                downloadedAt: Date()
+                downloadedAt: Date(),
+                artistId: song.artists?.first?.id,
+                albumId: song.album?.id
             )
 
             let task = urlSession.downloadTask(with: remoteAudioURL)

@@ -15,8 +15,11 @@ struct LyricsView: View {
     }
 
     var body: some View {
+        GeometryReader { outer in
         ZStack {
             LyricsBackgroundArtwork()
+                .frame(width: outer.size.width, height: outer.size.height)
+                .clipped()
 
             GeometryReader { geometry in
                 let availableWidth = geometry.size.width
@@ -37,10 +40,13 @@ struct LyricsView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
             }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .overlay(alignment: .top) {
+
             LyricsTopBarView()
+                .frame(width: outer.size.width)
+                .position(x: outer.size.width / 2, y: 36)
+                .zIndex(10)
+        }
+        .frame(width: outer.size.width, height: outer.size.height)
         }
         .ignoresSafeArea()
     }

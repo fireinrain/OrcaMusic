@@ -10,6 +10,7 @@ import SwiftUI
 extension Notification.Name {
     static let glMusicToggleSidebar = Notification.Name("com.glMusic.toggleSidebar")
     static let glMusicOpenAudioSourceSettings = Notification.Name("com.glMusic.openAudioSourceSettings")
+    static let glMusicNavigate = Notification.Name("com.glMusic.navigate")
 }
 
 /// 侧边栏展开/收起状态持久化与切换辅助
@@ -37,7 +38,7 @@ struct ContentView: View {
     @Environment(ThemeManager.self) private var themeManager
     @Environment(LanguageManager.self) private var languageManager
     @AppStorage(SidebarVisibilityPreference.storageKey) private var savedSidebarCollapsed = false
-    @State private var columnVisibility: NavigationSplitViewVisibility = SidebarVisibilityPreference.load()
+    @State private var isSidebarCollapsed: Bool = UserDefaults.standard.bool(forKey: SidebarVisibilityPreference.storageKey)
     @State private var titlebarMetrics = WindowTitlebarMetrics()
     @State private var selection: String? = "home"
     @State private var navigationStack: [String] = []
@@ -45,18 +46,22 @@ struct ContentView: View {
     @State private var updateManager = UpdateManager.shared
     @State private var showAudioSourceSettings = false
 
-    private var isSidebarCollapsed: Bool {
-        columnVisibility == .detailOnly
-    }
-
     var body: some View {
         ZStack {
-            NavigationSplitView(columnVisibility: $columnVisibility) {
-                Sidebar(selection: $selection)
-                    .toolbar(removing: .sidebarToggle)
-                    .navigationSplitViewColumnWidth(220)
-            } detail: {
+            // 手动分栏：NavigationSplitView 在窗口变窄时会自动收侧边栏，手动布局只听切换按钮
+            HStack(spacing: 0) {
+                if !isSidebarCollapsed {
+                    Sidebar(selection: $selection)
+                        .frame(width: 220)
+                        .layoutPriority(1)
+                        .transition(.move(edge: .leading))
+                }
+                Group {
                 ZStack {
+                    // 详情区底色铺满标题栏区域，不然顶部露一条黑
+                    Rectangle()
+                        .fill(.ultraThinMaterial)
+                        .ignoresSafeArea(.container, edges: .top)
                     // 主题流光氛围背景 (优雅通透，自适应随主题平滑渐变)
                     contentThemeBackground
 
@@ -64,7 +69,7 @@ struct ContentView: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .safeAreaInset(edge: .top, spacing: 0) {
                             Color.clear
-                                .frame(height: isSidebarCollapsed ? titlebarMetrics.collapsedTopInset : 0)
+                                .frame(height: 4)
                                 .allowsHitTesting(false)
                         }
                         .ignoresSafeArea(.container, edges: .top)
@@ -82,7 +87,9 @@ struct ContentView: View {
 //                            }
                     }
                 }
-            }
+                }
+                .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
+            } 
 
             .toolbar(removing: .sidebarToggle)
             .containerBackground(.thinMaterial, for: .window)
@@ -135,17 +142,17 @@ struct ContentView: View {
         .animation(.easeInOut(duration: 0.35), value: player.isShowingLyrics)
         .animation(.easeInOut(duration: 0.25), value: selection == "personalFm")
         .animation(.easeInOut(duration: 0.25), value: isSidebarCollapsed)
-        .onChange(of: columnVisibility) { _, newValue in
-            let collapsed = (newValue == .detailOnly)
-            if savedSidebarCollapsed != collapsed {
-                savedSidebarCollapsed = collapsed
-            }
-        }
         .onReceive(NotificationCenter.default.publisher(for: .glMusicToggleSidebar)) { _ in
             toggleSidebar()
         }
         .onReceive(NotificationCenter.default.publisher(for: .glMusicOpenAudioSourceSettings)) { _ in
             showAudioSourceSettings = true
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .glMusicNavigate)) { note in
+            if let target = note.object as? String {
+                player.isShowingLyrics = false
+                selection = target
+            }
         }
         .sheet(isPresented: $showAudioSourceSettings) {
             AudioSourceSettingsView()
@@ -155,8 +162,8 @@ struct ContentView: View {
             guard !isNavigatingBack else { return }
             if let old = oldValue, old != newValue {
                 let topLevelItems: Set<String> = [
-                    "home", "daily", "playlistSquare", "browse", "radio",
-                    "search", "history", "artists", "albums", "songs", "downloaded"
+                    "home", "personalFm", "daily", "playlistSquare", "chart", "radio",
+                    "search", "history", "liked", "downloaded"
                 ]
                 let isOldDrillDown = old.hasPrefix("playlist_") || old.hasPrefix("album_")
                     || old.hasPrefix("artist_") || old.hasPrefix("radio_")
@@ -204,8 +211,9 @@ struct ContentView: View {
     private func toggleSidebar() {
         guard !player.isShowingLyrics else { return }
         withAnimation(.easeInOut(duration: 0.25)) {
-            columnVisibility = SidebarVisibilityPreference.toggled(columnVisibility)
+            isSidebarCollapsed.toggle()
         }
+        savedSidebarCollapsed = isSidebarCollapsed
     }
 
     private func goBack() {
@@ -243,6 +251,8 @@ struct ContentView: View {
             SearchView()
         case "history":
             HistoryView(selection: $selection)
+        case "liked":
+            LikedSongsView()
         case "artists":
             ArtistsView(selection: $selection)
         case "albums":

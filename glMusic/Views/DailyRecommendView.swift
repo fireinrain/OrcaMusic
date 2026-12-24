@@ -13,6 +13,7 @@ struct DailyRecommendView: View {
     @State private var songs: [APISong] = []
     @State private var isLoading = true
     @State private var errorMessage: String?
+    @State private var tableWidth: CGFloat = 0
 
     var body: some View {
         ScrollView {
@@ -38,6 +39,7 @@ struct DailyRecommendView: View {
                         )
                     }
                 }
+                .measureTableWidth($tableWidth)
                 .padding(.bottom, 80)
             }
         }
@@ -46,8 +48,11 @@ struct DailyRecommendView: View {
                 headerSection
                     .padding(.horizontal, 24)
                     .padding(.top, 16)
-                SongTableHeader()
-            }
+                if !songs.isEmpty {
+                    SongTableHeader()
+                        .tableHeaderFrame(measuredWidth: tableWidth)
+                }
+            }  
             .frame(height: 200)
             .background(.ultraThinMaterial)
             .zIndex(2)

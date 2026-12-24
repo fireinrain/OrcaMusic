@@ -104,3 +104,31 @@ struct ArtistLinksView: View {
         }
     }
 }
+
+/// 列表行艺人列：点击跳转艺人页（经通知切 selection，行本身不持有绑定）
+struct SongArtistCell: View {
+    let song: APISong
+    var fontSize: CGFloat = 13
+    var body: some View {
+        ArtistLinksView(artists: song.artists, fallbackText: song.displayArtist, fontSize: fontSize) { id in
+            NotificationCenter.default.post(name: .glMusicNavigate, object: "artist_\(id)")
+        }
+    }
+}
+
+/// 列表行专辑列：点击跳转专辑页，无专辑 id 时纯文本
+struct SongAlbumCell: View {
+    let song: APISong
+    var body: some View {
+        if let id = song.album?.id, id > 0, !song.displayAlbum.isEmpty {
+            ArtistClickableLabel(name: song.displayAlbum, fontSize: 13) {
+                NotificationCenter.default.post(name: .glMusicNavigate, object: "album_\(id)")
+            }
+        } else {
+            Text(song.displayAlbum)
+                .font(.system(size: 13))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        }
+    }
+}

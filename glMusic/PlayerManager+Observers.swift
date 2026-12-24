@@ -26,6 +26,10 @@ extension PlayerManager {
     /// 异步拉取封面（支持任务取消、CDN 动态尺寸、磁盘二级缓存复用，彻底去除无用的 GPU 高斯模糊）
     func fetchArtwork(for song: APISong, sessionId: UUID) {
         artworkTask?.cancel()
+        // 切歌先清旧封面，加载期间不显示上一首的图
+        if currentSessionId == sessionId {
+            currentArtwork = nil
+        }
 
         let localCoverURL = DownloadManager.shared.localCoverURL(for: song.id)
         let remoteCoverStr = song.coverUrl
@@ -141,10 +145,8 @@ extension PlayerManager {
                 }
 
                 if !self.lyrics.isEmpty {
-                    let offsetSec = LyricsStyleManager.shared.lyricOffsetMs / 1000.0
-                    let effectiveT = max(0, currentSeconds - offsetSec)
                     let newIdx = LyricsService.shared.findLyricIndex(
-                        at: effectiveT,
+                        at: currentSeconds,
                         in: self.lyrics,
                         currentIndex: self.currentLyricIndex
                     )
@@ -220,7 +222,7 @@ extension PlayerManager {
                 case .all:
                     self.next()
                 case .off:
-                    if self.currentIndex < self.playlist.count - 1 || self.isPersonalFM || self.isInfiniteRoamingEnabled {
+                    if self.currentIndex < self.playlist.count - 1 || self.isPersonalFM {
                         self.next()
                     } else {
                         self.isPlaying = false

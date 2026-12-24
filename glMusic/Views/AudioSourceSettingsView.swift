@@ -10,6 +10,19 @@ import AppKit
 import UniformTypeIdentifiers
 import NeteaseCloudMusicAPI
 
+/// 原生毛玻璃背景（SwiftUI Material 在 sheet 上不透出，用 NSVisualEffectView）
+private struct SheetVisualEffectBackground: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.material = .hudWindow
+        view.blendingMode = .behindWindow
+        view.state = .active
+        return view
+    }
+
+    func updateNSView(_ nsView: NSVisualEffectView, context: Context) {}
+}
+
 struct AudioSourceSettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(ThemeManager.self) private var themeManager
@@ -63,6 +76,8 @@ struct AudioSourceSettingsView: View {
         }
         .padding(20)
         .frame(width: 560, height: 540)
+        .background { SheetVisualEffectBackground().ignoresSafeArea() }
+        
         .task {
             await refreshCacheSize()
         }
@@ -252,7 +267,7 @@ struct AudioSourceSettingsView: View {
     private var cacheSection: some View {
         HStack {
             VStack(alignment: .leading, spacing: 2) {
-                Text("在线流媒体缓存：\(cacheSizeText)")
+                Text("在线流媒体缓存：%@".localized(with: cacheSizeText))
                     .font(.system(size: 12.5, weight: .medium))
                 Text("若之前播放曾缓存过 30s 试听片段，登录 VIP 或更换音源后建议清理一次".localized)
                     .font(.system(size: 10.5))
@@ -380,7 +395,8 @@ struct AudioSourceSettingsView: View {
             }
         }
         .padding(20)
-        .frame(width: 440)
+        .frame(width: 520)
+        .background { SheetVisualEffectBackground().ignoresSafeArea() }
     }
 
     // MARK: - Actions

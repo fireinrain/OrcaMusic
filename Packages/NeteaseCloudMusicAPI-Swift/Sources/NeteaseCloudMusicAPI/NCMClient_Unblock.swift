@@ -740,6 +740,30 @@ public class UnblockManager {
         return nil
     }
 
+    /// 按优先级尝试所有音源，validator 不通过（如试听片段）则继续下一个
+    public func matchVerified(
+        id: Int,
+        title: String? = nil,
+        artist: String? = nil,
+        quality: String = "320",
+        validator: @Sendable (UnblockResult) async -> Bool
+    ) async -> UnblockResult? {
+        for source in sources {
+            do {
+                let result = try await source.match(id: id, title: title, artist: artist, quality: quality)
+                if !result.url.isEmpty, await validator(result) {
+                    print("[换源] \(source.name) 成功")
+                    return result
+                }
+                print("[换源] \(source.name) 结果被拒 urlEmpty=\(result.url.isEmpty)")
+            } catch {
+                print("[换源] \(source.name) 失败: \(error.localizedDescription)")
+                continue
+            }
+        }
+        return nil
+    }
+
     /// 尝试所有音源，返回全部结果
     public func matchAll(
         id: Int,

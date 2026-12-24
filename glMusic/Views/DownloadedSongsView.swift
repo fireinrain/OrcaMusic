@@ -15,6 +15,7 @@ struct DownloadedSongsView: View {
     @State private var showClearConfirm: Bool = false
     @State private var filterMode: FilterMode = .all
     @State private var isDragTargeted: Bool = false
+    @State private var tableWidth: CGFloat = 0
 
     enum FilterMode: String, CaseIterable, Identifiable {
         case all = "全部"
@@ -74,12 +75,7 @@ struct DownloadedSongsView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 tableHeaderView
-                    .padding(.horizontal, 24)
-                    .padding(.top, 8)
-                    .padding(.bottom, 6)
-
-                Divider()
-                    .padding(.horizontal, 24)
+                    .tableHeaderFrame(measuredWidth: tableWidth, height: 30)
 
                 ScrollView {
                     LazyVStack(spacing: 0) {
@@ -94,10 +90,12 @@ struct DownloadedSongsView: View {
                             }
                         }
                     }
+                    .measureTableWidth($tableWidth) 
                     .padding(.bottom, 90)
                 }
             }
         }
+        .task { await downloadManager.backfillArtistAlbumIds() }
         .dropDestination(for: URL.self) { urls, _ in
             guard !urls.isEmpty else { return false }
             Task { await downloadManager.importLocalSongs(from: urls) }
@@ -256,18 +254,28 @@ struct DownloadedSongsView: View {
     }
 
     private var tableHeaderView: some View {
-        HStack(spacing: 0) {
-            Text("#").frame(width: 36, alignment: .center)
-            Text("标题".localized).frame(maxWidth: .infinity, alignment: .leading)
-            Text("艺人".localized).frame(width: 150, alignment: .leading)
-            Text("专辑".localized).frame(width: 150, alignment: .leading)
-            Text("大小".localized).frame(width: 80, alignment: .leading)
-            Image(systemName: "clock").frame(width: 60, alignment: .trailing)
-            Text("操作".localized).frame(width: 70, alignment: .center)
+        VStack(spacing: 0) {
+        GeometryReader { geo in
+            let cols = SongTableLayout.columns(totalWidth: geo.size.width, horizontalPadding: 24, trailingWidth: 280)
+            HStack(spacing: 0) {
+                Text("#").frame(width: 36, alignment: .center)
+                Text("标题".localized).frame(width: cols.title, alignment: .leading)
+                Text("艺人".localized).frame(width: cols.artist, alignment: .leading)
+                Text("专辑".localized).frame(width: cols.album, alignment: .leading)
+                Text("喜欢".localized).frame(width: SongTableLayout.likeWidth, alignment: .leading)
+                Text("大小".localized).frame(width: 80, alignment: .leading)
+                Image(systemName: "clock").frame(width: 60, alignment: .trailing)
+                Text("操作".localized).frame(width: 70, alignment: .center)
+            }
+            .padding(.horizontal, 24)
         }
+        .frame(height: 16)
         .font(.system(size: 11, weight: .medium))
         .foregroundStyle(.secondary)
-    }
+        .padding(.top, 8)
+        .padding(.bottom, 6)
+        } 
+    } 
 }
 
 #Preview {

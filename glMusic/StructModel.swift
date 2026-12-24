@@ -27,9 +27,7 @@ enum SideBar {
         .init(id: "search",         name: "搜索",     systemImage: "magnifyingglass",                children: nil),
         .init(id: "library", name: "资料库", systemImage: nil, children: [
             .init(id: "history",    name: "播放历史", systemImage: "clock.arrow.circlepath", children: nil),
-            .init(id: "artists",    name: "艺人",     systemImage: "music.mic",              children: nil),
-            .init(id: "albums",     name: "专辑",     systemImage: "square.stack",            children: nil),
-            .init(id: "songs",      name: "歌曲",     systemImage: "music.note",             children: nil),
+            .init(id: "liked",      name: "我喜欢的音乐", systemImage: "heart.fill",           children: nil),
             .init(id: "downloaded", name: "本地与下载", systemImage: "arrow.down.circle.fill", children: nil),
         ]),
     ]
