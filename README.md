@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Release-v0.4.5-0071e3?style=flat-square" alt="Version" />
+  <img src="https://img.shields.io/badge/Release-v0.4.6-0071e3?style=flat-square" alt="Version" />
   <img src="https://img.shields.io/badge/Platform-macOS%2015.0%2B-black?style=flat-square&logo=apple" alt="Platform" />
   <img src="https://img.shields.io/badge/Language-Swift%205%20%2F%206-F05138?style=flat-square&logo=swift" alt="Language" />
   <img src="https://img.shields.io/badge/Framework-SwiftUI%20%2F%20Observation-0071e3?style=flat-square" alt="Framework" />
@@ -360,6 +360,19 @@ sudo xattr -dr com.apple.quarantine /Applications/glMusic.app
 ---
 
 ## 📝 更新日志 (Release Notes)
+
+### [v0.4.6] - 2026-12-24
+#### 🎵 歌词与桌面歌词、热门歌手、我喜欢的音乐、性能与音源大完善
+- **🎤 歌词**：仅真实 YRC 逐字时间轴才逐字扫光，行级歌词整行高亮不假扫；逐字换行按词流式排版；高光纯白、底色灰；歌词页背景改为封面预模糊静态背景，切歌平滑交叉淡入，CPU 从约 35% 降到约 10%。
+- **🖥️ 桌面歌词**：背景只保留磨砂与全透，磨砂圆角无尖角；宽度滑块改原生控件可正常拖动；未锁定时控件常显，锁定后全隐藏并鼠标穿透（⇧⌘L 解锁）。
+- **🔥 发现**：现在就听新增热门歌手与新碟上架区块及「查看更多」；排行榜页新增排行榜 / 新碟上架 / 热门歌手三选项；热门歌手支持全部 / 华语 / 欧美 / 日韩筛选与前三名大图卡；歌手页热门歌曲双列排版。
+- **❤️ 资料库**：侧边栏新增「我喜欢的音乐」（未登录点红心先存本地，登录后同步网易云），播放历史 / 我喜欢的音乐 / 本地与下载显示歌曲数；选中行跟随个性化主题色；窗口缩放时侧边栏不再被挤压。
+- **📋 表格**：所有歌曲列表列宽合理分配，新增「喜欢」列与音质标签（Hi-Res / 无损 / 320K），艺人与专辑均可点击跳转，本地与下载同样支持。
+- **🌐 本地化**：全面排查补齐英文 / 繁中翻译约 195 条，音源设置、睡眠定时等弹窗不再漏中文；音源设置弹窗改为毛玻璃材质。
+- **⚡️ 性能**：普通播放 CPU 从约 8% 降到约 5%（菜单栏频谱动画降至 15fps）；歌词页背景预模糊缓存，不再每帧重模糊全屏。
+- **🔌 音源**：新增内置「七零喵」解灰源并置于队列首位；换源结果校验完整时长，拒绝 30s 试听片段冒充完整歌曲；试听时自动重试官方标准音质；启动即初始化音源配置，修复未打开音源设置时换源不生效的问题。
+- **📁 下载目录**：下载与本地导入迁移到应用支持目录，启动不再反复弹文件夹权限，已有下载自动迁移。
+- **🧪 测试**：64 项单元测试全部通过；睡眠定时断言跟随当前语言，英文 CI 环境同样通过。
 
 ### [v0.4.5] - 2026-12-14
 #### 🎛️ 可配置音源管理、30s 试听缓存隔离与 UI 架构精简
