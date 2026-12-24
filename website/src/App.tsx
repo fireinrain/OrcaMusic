@@ -14,12 +14,15 @@ import {
 const ICON = 'https://raw.githubusercontent.com/golove/glMusic/main/glMusic/Assets.xcassets/AppIcon.appiconset/icon_512x512@2x.png'
 const REPO = 'https://github.com/golove/glMusic'
 const SHOTS = {
-  home: 'https://github.com/user-attachments/assets/b2e3eff2-054b-4012-86d2-89e8b2e0c209',
-  fm: 'https://github.com/user-attachments/assets/8369091d-c554-49f2-8e45-180cf5224db6',
-  plaza: 'https://github.com/user-attachments/assets/843d5b9f-3bad-4a85-a672-11e971b113b9',
-  local: 'https://github.com/user-attachments/assets/d2d3b629-12ac-414d-9e41-f4057aabf490',
-  lyrics: 'https://github.com/user-attachments/assets/6be7c0fd-a504-406b-8a6a-a86e7eb16b92',
-  source: 'https://github.com/user-attachments/assets/499c6d02-a2c0-4393-968b-c304139a2d1b',
+  home: 'screenshots/home.jpg',
+  fm: 'screenshots/fm.jpg',
+  plaza: 'screenshots/plaza.jpg',
+  charts: 'screenshots/charts.jpg',
+  radio: 'screenshots/radio.jpg',
+  albums: 'screenshots/albums.jpg',
+  local: 'screenshots/local.jpg',
+  lyrics: 'screenshots/lyrics.jpg',
+  source: 'screenshots/source.jpg',
 }
 const FALLBACK = {
   mac: `${REPO}/releases/download/v0.4.5/glMusic.dmg`,
@@ -115,10 +118,12 @@ const FEATURES = [
 ]
 
 const GALLERY = [
-  { src: SHOTS.home, title: '现在就听', note: '私人电台、每日推荐与推荐歌单' },
-  { src: SHOTS.fm, title: '私人 FM', note: '根据喜好持续探索，永不停息' },
+  { src: SHOTS.fm, title: '私人 FM', note: '黑胶转盘，根据喜好持续探索' },
   { src: SHOTS.plaza, title: '歌单广场', note: '分类筛选，封面墙一目了然' },
-  { src: SHOTS.local, title: '本地与下载', note: '导入、离线与音质徽标' },
+  { src: SHOTS.charts, title: '排行榜', note: '热门歌手大图卡与编号榜单' },
+  { src: SHOTS.radio, title: '电台', note: '播客与广播节目，分类探索' },
+  { src: SHOTS.albums, title: '专辑墙', note: '歌手全部专辑，一眼扫完' },
+  { src: SHOTS.local, title: '本地与下载', note: '导入、离线与文件大小一目了然' },
   { src: SHOTS.lyrics, title: '逐字歌词', note: '双语对照，扫光跟随演唱' },
   { src: SHOTS.source, title: '音源设置', note: '队列排序、启停与脚本导入' },
 ]
