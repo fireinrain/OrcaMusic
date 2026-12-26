@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { GlassButton } from '@/components/liquid-glass/glass-button'
-import { GlassCard } from '@/components/liquid-glass/glass-card'
 import { GlassBadge } from '@/components/liquid-glass/glass-badge'
 import { GlassTabs } from '@/components/liquid-glass/glass-tabs'
 import { GlassTabBar, GlassTabBarPanel } from '@/components/liquid-glass/glass-tab-bar'
@@ -168,7 +167,7 @@ export default function App() {
     <>
       <div className="aurora" aria-hidden="true"><i /><i /><i /></div>
 
-      <GlassCard live className="sticky top-3.5 z-50 mx-auto mt-3.5 h-[58px] w-[calc(100%-32px)] max-w-[1160px] rounded-full">
+      <div className="nav-glass fixed left-1/2 top-3.5 z-50 h-[58px] w-[calc(100%-32px)] max-w-[1160px] -translate-x-1/2 rounded-full">
         <div className="nav-in">
           <a className="brand" href="#"><img src={ICON} alt="glMusic 图标" />glMusic</a>
           <div className="nav-links">
@@ -178,14 +177,14 @@ export default function App() {
             <a href={REPO} target="_blank" rel="noopener">{I.github}GitHub</a>
           </GlassButton>
         </div>
-      </GlassCard>
+      </div>
 
       <header className="hero wrap">
         <span className="badge"><span className="dot" /><b>macOS 原生</b> · Swift &amp; SwiftUI 打造</span>
         <h1>听歌这件事，<br />值得一个<span className="grad">原生应用</span>。</h1>
         <p className="sub">glMusic 把毛玻璃、逐字歌词和桌面悬浮歌词装进一个轻快的原生播放器——没有 Electron 的臃肿，只有打开即听的顺滑，和看着就舒服的界面。</p>
         <div className="hero-cta">
-          <GlassButton asChild size="lg" material="tinted" icon={I.download} iconPosition="start" className="bg-[#ff3d71] pr-9! text-white">
+          <GlassButton asChild size="lg" material="tinted" icon={I.download} iconPosition="start" className="bg-(--pink) pr-9! text-white">
             <a href={dl.mac}>下载 macOS 版</a>
           </GlassButton>
           <GlassButton asChild size="lg" className="pr-9!">
@@ -280,7 +279,7 @@ export default function App() {
             <article className="card reveal">
               <p className="os">macOS · 原生版</p><h3>Mac</h3>
               <p>SwiftUI 原生构建，毛玻璃与系统材质拉满。需要 macOS 15.0 或更高版本。</p>
-              <GlassButton asChild size="lg" material="tinted" className="mt-5 w-full bg-[#ff3d71] text-white">
+              <GlassButton asChild size="lg" material="tinted" className="mt-5 w-full bg-(--pink) text-white">
                 <a href={dl.mac}>下载 .dmg</a>
               </GlassButton>
             </article>
@@ -340,12 +339,12 @@ export default function App() {
         <div className="cta reveal">
           <div className="relative mx-auto mb-[22px] w-[84px]">
             <img src={ICON} alt="glMusic 图标" style={{ margin: 0 }} />
-            <GlassBadge className="absolute -top-2.5 -right-4 bg-[#ff3d71] text-white" dotColor="#ffd60a">NEW</GlassBadge>
+            <GlassBadge className="absolute -top-2.5 -right-4 bg-(--pink) text-white" dotColor="#ffd60a">NEW</GlassBadge>
           </div>
           <h2>下一首歌，用 glMusic 听。</h2>
           <p className="lead" style={{ margin: '0 auto 30px' }}>原生、轻快、好看——这就是它想成为的样子。</p>
           <div className="hero-cta" style={{ marginTop: 0 }}>
-            <GlassButton asChild size="lg" material="tinted" icon={I.download} iconPosition="start" className="bg-[#ff3d71] pr-9! text-white">
+            <GlassButton asChild size="lg" material="tinted" icon={I.download} iconPosition="start" className="bg-(--pink) pr-9! text-white">
               <a href={dl.mac}>下载 macOS 版</a>
             </GlassButton>
             <GlassButton asChild size="lg" className="pr-9!">
