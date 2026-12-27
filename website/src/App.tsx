@@ -35,8 +35,8 @@ const SHOTS = {
 const FALLBACK = {
   mac: `${REPO}/releases/download/v0.4.7/glMusic.dmg`,
   android: `${REPO}/releases/download/v0.4.7/glMusic-android-v0.4.7.apk`,
-  win: `${REPO}/releases/download/v0.4.5/glmusic-flutter-windows-x64-setup.exe`,
-  linux: `${REPO}/releases/download/v0.4.5/glmusic-flutter-linux-amd64.deb`,
+  win: `${REPO}/releases/download/v0.4.7/glmusic-flutter-windows-x64-setup.exe`,
+  linux: `${REPO}/releases/download/v0.4.7/glmusic-flutter-linux-amd64.deb`,
 }
 
 type ThemeKey = 'coral' | 'oceanMint' | 'skyBlue' | 'sageGreen' | 'lavender' | 'sunsetPeach'
