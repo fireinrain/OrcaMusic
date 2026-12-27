@@ -51,16 +51,15 @@ jobs:
               -n glmusic-flutter-windows-x64 \
               -n glmusic-flutter-linux-x64 \
               -D dl-flutter
-            for f in \
-              dl-flutter/glmusic-flutter-windows-x64-setup.exe \
-              dl-flutter/glmusic-flutter-windows-x64.zip \
-              dl-flutter/glmusic-flutter-linux-amd64.deb \
-              dl-flutter/glmusic-flutter-linux-x64.tar.gz; do
-              if [ -f "$f" ]; then
-                cp "$f" staging/
-                FILES+=("staging/$(basename "$f")")
-              fi
-            done
+            while IFS= read -r -d '' f; do
+              cp "$f" staging/
+              FILES+=("staging/$(basename "$f")")
+            done < <(find dl-flutter -type f \( \
+              -name 'glmusic-flutter-windows-x64-setup.exe' -o \
+              -name 'glmusic-flutter-windows-x64.zip' -o \
+              -name 'glmusic-flutter-linux-amd64.deb' -o \
+              -name 'glmusic-flutter-linux-x64.tar.gz' \
+            \) -print0)
           fi
 
           if [ "${#FILES[@]}" -eq 0 ]; then
