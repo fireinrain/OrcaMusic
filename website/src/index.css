@@ -107,10 +107,9 @@ figcaption{padding:13px 17px;font-size:14.5px;color:var(--muted)}
 figcaption b{color:var(--text);font-weight:600;margin-right:8px}
 
 /* platforms */
-.plat{display:grid;grid-template-columns:repeat(4,1fr);gap:16px;margin-top:44px}
-@media(max-width:920px){.plat{grid-template-columns:repeat(2,1fr)}}
-@media(max-width:540px){.plat{grid-template-columns:1fr}}
-.plat .card{display:flex;flex-direction:column}
+.plat{display:flex;flex-wrap:wrap;justify-content:center;gap:16px;margin-top:44px}
+.plat .card{display:flex;flex-direction:column;flex:1 1 280px;max-width:360px}
+@media(max-width:540px){.plat .card{flex:1 1 100%;max-width:none}}
 .plat .os{font-size:13px;color:var(--faint);letter-spacing:1.6px;text-transform:uppercase;font-weight:700}
 .plat h3{font-size:21px;margin:8px 0 8px}
 .plat p{flex:1}

@@ -24,7 +24,8 @@ const SHOTS = {
   source: 'screenshots/source.jpg',
 }
 const FALLBACK = {
-  mac: `${REPO}/releases/download/v0.4.5/glMusic.dmg`,
+  mac: `${REPO}/releases/download/v0.4.7/glMusic.dmg`,
+  android: `${REPO}/releases/download/v0.4.7/glMusic-android-v0.4.7.apk`,
   win: `${REPO}/releases/download/v0.4.5/glmusic-flutter-windows-x64-setup.exe`,
   linux: `${REPO}/releases/download/v0.4.5/glmusic-flutter-linux-amd64.deb`,
 }
@@ -40,17 +41,19 @@ const THEMES: Record<string, { label: string; pink: string; orange: string }> = 
 
 function useRelease() {
   const [dl, setDl] = useState(FALLBACK)
-  const [ver, setVer] = useState('v0.4.5')
+  const [ver, setVer] = useState('v0.4.7')
   useEffect(() => {
     fetch('https://api.github.com/repos/golove/glMusic/releases/latest')
       .then(r => (r.ok ? r.json() : Promise.reject(r.status)))
       .then(rel => {
         const pick = (re: RegExp) => (rel.assets ?? []).find((a: { name: string }) => re.test(a.name))
         const mac = pick(/\.dmg$/i)
+        const android = pick(/\.apk$/i)
         const win = pick(/windows.*setup\.exe$/i) ?? pick(/windows.*\.exe$/i)
         const linux = pick(/linux.*\.deb$/i)
         setDl({
           mac: mac?.browser_download_url ?? FALLBACK.mac,
+          android: android?.browser_download_url ?? FALLBACK.android,
           win: win?.browser_download_url ?? FALLBACK.win,
           linux: linux?.browser_download_url ?? FALLBACK.linux,
         })
@@ -188,7 +191,7 @@ export default function App() {
             <a href={dl.mac}>下载 macOS 版</a>
           </GlassButton>
           <GlassButton asChild size="lg" className="pr-9!">
-            <a href="#download">Windows / Linux 版</a>
+            <a href="#download">Android / Win / Linux</a>
           </GlassButton>
         </div>
         <p className="hero-note">当前版本 {ver} · 免费开源 · <a href={`${REPO}/releases`} target="_blank" rel="noopener">全部版本与更新日志</a></p>
@@ -212,7 +215,7 @@ export default function App() {
 
         <div className="stats reveal">
           <div className="stat"><b><em>原生</em></b><span>SwiftUI 构建，非套壳</span></div>
-          <div className="stat"><b>3 <em>平台</em></b><span>macOS / Windows / Linux</span></div>
+          <div className="stat"><b>4 <em>平台</em></b><span>macOS / Android / Win / Linux</span></div>
           <div className="stat"><b>6 <em>套主题</em></b><span>从樱花柔粉到薰衣草紫</span></div>
           <div className="stat"><b>~5<em>%</em></b><span>普通播放 CPU 占用</span></div>
         </div>
@@ -281,6 +284,13 @@ export default function App() {
               <p>SwiftUI 原生构建，毛玻璃与系统材质拉满。需要 macOS 15.0 或更高版本。</p>
               <GlassButton asChild size="lg" material="tinted" className="mt-5 w-full bg-(--pink) text-white">
                 <a href={dl.mac}>下载 .dmg</a>
+              </GlassButton>
+            </article>
+            <article className="card reveal">
+              <p className="os">Android · 原生版</p><h3>Android</h3>
+              <p>Kotlin + Jetpack Compose 原生构建，含 Media3 后台播放与桌面小组件，支持 Android 10–15（含 Android 13）。</p>
+              <GlassButton asChild size="lg" material="tinted" className="mt-5 w-full bg-(--pink) text-white">
+                <a href={dl.android}>下载 .apk</a>
               </GlassButton>
             </article>
             <article className="card reveal">
