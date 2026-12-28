@@ -173,7 +173,11 @@ extension DownloadManager {
 
     private nonisolated static func fetchAndSaveCover(songId: Int, coverUrlStr: String?, to dirURL: URL) async -> String? {
         guard let coverUrlStr, let coverRemoteURL = URL(string: coverUrlStr),
-              let (coverData, _) = try? await URLSession.shared.data(from: coverRemoteURL),
+              let (coverData, coverResponse) = try? await NetworkResilience.fetchData(
+                  from: coverRemoteURL,
+                  session: NetworkResilience.imageSession
+              ),
+              (200...299).contains(coverResponse.statusCode),
               !Task.isCancelled else {
             return nil
         }

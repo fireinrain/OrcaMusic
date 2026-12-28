@@ -24,7 +24,7 @@ struct LikedSongsView: View {
         ScrollView {
             LazyVStack(spacing: 0) {
                 ForEach(songs.indexed()) { item in
-                    UnifiedSongRow(song: item.element, index: item.index + 1, allSongs: songs)
+                    UnifiedSongRow(song: item.element, index: item.index + 1, allSongs: songs, horizontalPadding: 28)
                 }
             }
             .measureTableWidth($tableWidth)
@@ -32,18 +32,18 @@ struct LikedSongsView: View {
         }
         .safeAreaInset(edge: .top, spacing: 0) {
             VStack(alignment: .leading, spacing: 0) {
-                VStack(alignment: .leading) {
+                VStack(alignment: .leading, spacing: 4) {
                     Text("我喜欢的音乐".localized)
-                        .font(.largeTitle.bold())
+                        .font(.system(size: 30, weight: .bold))
                     if !songs.isEmpty {
                         Text(subtitle)
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                     }
                 }
-                .padding(.horizontal, 24)
-                .padding(.top, 12)
-                .padding(.bottom, 16)
+                .padding(.horizontal, 28)
+                .padding(.top, 16)
+                .padding(.bottom, 12)
 
                 if isLoading {
                     ProgressView("加载中...".localized)
@@ -52,16 +52,17 @@ struct LikedSongsView: View {
                     Text("点了红心的歌曲会出现在这里，没登录也会先存在本地".localized)
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
-                        .padding(.horizontal, 24)
+                        .padding(.horizontal, 28)
                         .padding(.bottom, 16)
                 } else {
                     PlaybackActionBar(songs: songs)
-                        .padding(.horizontal, 24)
+                        .padding(.horizontal, 28)
                         .padding(.bottom, 12)
-                    SongTableHeader()
+                    SongTableHeader(horizontalPadding: 28)
                         .tableHeaderFrame(measuredWidth: tableWidth)
                 }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .background(.ultraThinMaterial)
         }
         .task { await loadLikedSongs() }

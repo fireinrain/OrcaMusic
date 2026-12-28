@@ -112,6 +112,13 @@ private struct CarouselContentFramePreferenceKey: PreferenceKey {
     }
 }
 
+private struct CarouselContainerWidthPreferenceKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
 @MainActor
 private final class LegacyScrollProxy {
     weak var scrollView: NSScrollView?
@@ -175,73 +182,79 @@ private struct LegacyHorizontalCarouselContainer<Content: View>: View {
     @ViewBuilder let content: () -> Content
 
     @State private var geometry = ScrollGeometryBox()
+    @State private var contentHeight: CGFloat = 0
     @State private var canScrollLeft = false
     @State private var canScrollRight = false
     @State private var isHovering = false
     @State private var scrollProxy = LegacyScrollProxy()
 
     var body: some View {
-        GeometryReader { outer in
-            ScrollView(.horizontal, showsIndicators: false) {
-                content()
-                    .background(
-                        GeometryReader { proxy in
-                            Color.clear.preference(
-                                key: CarouselContentFramePreferenceKey.self,
-                                value: proxy.frame(in: .named("horizontalCarousel"))
-                            )
-                        }
-                    )
-                    .background(
-                        LegacyScrollViewAccessor { scrollView in
-                            scrollProxy.scrollView = scrollView
-                        }
-                    )
-            }
-            .coordinateSpace(name: "horizontalCarousel")
-            .onPreferenceChange(CarouselContentFramePreferenceKey.self) { frame in
-                geometry.offsetX = max(0, -frame.minX)
-                geometry.contentWidth = frame.width
-                geometry.containerWidth = outer.size.width
-                refreshArrowState()
-            }
-            .onAppear {
-                geometry.containerWidth = outer.size.width
-                refreshArrowState()
-            }
-            .onChange(of: outer.size.width) { _, newWidth in
-                geometry.containerWidth = newWidth
-                refreshArrowState()
-            }
-            .overlay(alignment: .leading) {
-                if canScrollLeft {
-                    CarouselArrowButton(systemName: "chevron.compact.left") {
-                        let target = max(0, geometry.offsetX - geometry.containerWidth * stepFraction)
-                        scrollProxy.scroll(toX: target)
+        ScrollView(.horizontal, showsIndicators: false) {
+            content()
+                .background(
+                    GeometryReader { proxy in
+                        Color.clear.preference(
+                            key: CarouselContentFramePreferenceKey.self,
+                            value: proxy.frame(in: .named("horizontalCarousel"))
+                        )
                     }
-                    .padding(.leading, 8)
-                    .offset(y: arrowVerticalOffset)
-                    .opacity(isHovering ? 1 : 0)
-                    .allowsHitTesting(isHovering)
-                }
-            }
-            .overlay(alignment: .trailing) {
-                if canScrollRight {
-                    CarouselArrowButton(systemName: "chevron.compact.right") {
-                        let maxOffset = max(0, geometry.contentWidth - geometry.containerWidth)
-                        let target = min(maxOffset, geometry.offsetX + geometry.containerWidth * stepFraction)
-                        scrollProxy.scroll(toX: target)
+                )
+                .background(
+                    LegacyScrollViewAccessor { scrollView in
+                        scrollProxy.scrollView = scrollView
                     }
-                    .padding(.trailing, 8)
-                    .offset(y: arrowVerticalOffset)
-                    .opacity(isHovering ? 1 : 0)
-                    .allowsHitTesting(isHovering)
-                }
+                )
+        }
+        .frame(height: contentHeight > 0 ? contentHeight : nil)
+        .background(
+            GeometryReader { outer in
+                Color.clear.preference(
+                    key: CarouselContainerWidthPreferenceKey.self,
+                    value: outer.size.width
+                )
             }
-            .onHover { hovering in
-                withAnimation(.easeInOut(duration: 0.15)) {
-                    isHovering = hovering
+        )
+        .coordinateSpace(name: "horizontalCarousel")
+        .onPreferenceChange(CarouselContentFramePreferenceKey.self) { frame in
+            geometry.offsetX = max(0, -frame.minX)
+            geometry.contentWidth = frame.width
+            if frame.height > 0, abs(contentHeight - frame.height) > 0.5 {
+                contentHeight = frame.height
+            }
+            refreshArrowState()
+        }
+        .onPreferenceChange(CarouselContainerWidthPreferenceKey.self) { width in
+            geometry.containerWidth = width
+            refreshArrowState()
+        }
+        .overlay(alignment: .leading) {
+            if canScrollLeft {
+                CarouselArrowButton(systemName: "chevron.compact.left") {
+                    let target = max(0, geometry.offsetX - geometry.containerWidth * stepFraction)
+                    scrollProxy.scroll(toX: target)
                 }
+                .padding(.leading, 8)
+                .offset(y: arrowVerticalOffset)
+                .opacity(isHovering ? 1 : 0)
+                .allowsHitTesting(isHovering)
+            }
+        }
+        .overlay(alignment: .trailing) {
+            if canScrollRight {
+                CarouselArrowButton(systemName: "chevron.compact.right") {
+                    let maxOffset = max(0, geometry.contentWidth - geometry.containerWidth)
+                    let target = min(maxOffset, geometry.offsetX + geometry.containerWidth * stepFraction)
+                    scrollProxy.scroll(toX: target)
+                }
+                .padding(.trailing, 8)
+                .offset(y: arrowVerticalOffset)
+                .opacity(isHovering ? 1 : 0)
+                .allowsHitTesting(isHovering)
+            }
+        }
+        .onHover { hovering in
+            withAnimation(.easeInOut(duration: 0.15)) {
+                isHovering = hovering
             }
         }
     }

@@ -32,7 +32,7 @@ final class NetworkManager: @unchecked Sendable {
     nonisolated let cookieCacheLock = OSAllocatedUnfairLock<String?>(initialState: nil)
 
     static func makeClient() -> NCMClient {
-        let newClient = NCMClient()
+        let newClient = NCMClient(session: NetworkResilience.apiSession)
         newClient.autoUnblock = false
         return newClient
     }

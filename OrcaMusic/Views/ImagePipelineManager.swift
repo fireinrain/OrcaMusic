@@ -355,8 +355,11 @@ actor ImagePipelineManager {
             return downsample(url: url, maxPixelSize: targetPixelSize)
         }
 
-        guard let (data, response) = try? await URLSession.shared.data(from: url),
-              (response as? HTTPURLResponse)?.statusCode == 200,
+        guard let (data, response) = try? await NetworkResilience.fetchData(
+                  from: url,
+                  session: NetworkResilience.imageSession
+              ),
+              response.statusCode == 200,
               !Task.isCancelled else {
             return nil
         }

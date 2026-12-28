@@ -746,8 +746,10 @@ extension NCMClient {
         guard let url = URL(string: urlStr) else {
             return APIResponse(status: 400, body: ["code": 400, "msg": "无效的 URL"], cookies: [])
         }
-        let (data, response) = try await URLSession.shared.data(from: url)
-        let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 200
+        var audioRequest = URLRequest(url: url)
+        audioRequest.httpMethod = "GET"
+        let (data, httpResponse) = try await requestClient.executeRequest(audioRequest)
+        let statusCode = httpResponse.statusCode
         let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
         return APIResponse(status: statusCode, body: ["code": 200, "data": json["data"] ?? [:]], cookies: [])
     }
@@ -794,7 +796,9 @@ extension NCMClient {
         guard let url = URL(string: urlStr) else {
             return APIResponse(status: 400, body: ["code": 400, "msg": "无效的 URL"], cookies: [])
         }
-        let (data, _) = try await URLSession.shared.data(from: url)
+        var relatedRequest = URLRequest(url: url)
+        relatedRequest.httpMethod = "GET"
+        let (data, _) = try await requestClient.executeRequest(relatedRequest)
         let html = String(data: data, encoding: .utf8) ?? ""
         // 正则匹配相关歌单
         let pattern = #"<div class="cver u-cover u-cover-3">[\s\S]*?<img src="([^"]+)">[\s\S]*?<a class="sname f-fs1 s-fc0" href="([^"]+)"[^>]*>([^<]+?)</a>[\s\S]*?<a class="nm nm f-thide s-fc3" href="([^"]+)"[^>]*>([^<]+?)</a>"#

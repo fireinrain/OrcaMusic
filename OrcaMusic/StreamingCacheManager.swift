@@ -133,9 +133,9 @@ actor StreamingCacheManager {
         guard !Task.isCancelled else { return }
 
         do {
-            let (tempURL, response) = try await URLSession.shared.download(from: remoteURL)
+            let (tempURL, httpResp) = try await NetworkResilience.download(from: remoteURL)
             guard !Task.isCancelled,
-                  let httpResp = response as? HTTPURLResponse, (200...299).contains(httpResp.statusCode),
+                  (200...299).contains(httpResp.statusCode),
                   Self.isValidDownloadedAudioFile(at: tempURL, minBytes: minValidAudioBytes) else {
                 try? FileManager.default.removeItem(at: tempURL)
                 return

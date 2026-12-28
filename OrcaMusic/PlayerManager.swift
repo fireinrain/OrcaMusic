@@ -113,6 +113,8 @@ final class PlayerManager {
     @ObservationIgnored var timeObserver: Any?
     @ObservationIgnored var endObserverToken: NSObjectProtocol?
     @ObservationIgnored var itemStatusObserver: NSKeyValueObservation?
+    @ObservationIgnored var itemNotificationTokens: [NSObjectProtocol] = []
+    @ObservationIgnored var lastFailureHandledAt: Date = .distantPast
     @ObservationIgnored var currentPlaybackTask: Task<Void, Never>?
     @ObservationIgnored var volumeFadeTask: Task<Void, Never>?
     @ObservationIgnored var qualityReloadTask: Task<Void, Never>?
@@ -227,9 +229,15 @@ final class PlayerManager {
         }
     }
 
+    func removeItemNotificationObservers() {
+        itemNotificationTokens.forEach { NotificationCenter.default.removeObserver($0) }
+        itemNotificationTokens.removeAll()
+    }
+
     deinit {
         if let observer = timeObserver { player.removeTimeObserver(observer) }
         if let endObserverToken { NotificationCenter.default.removeObserver(endObserverToken) }
+        itemNotificationTokens.forEach { NotificationCenter.default.removeObserver($0) }
         itemStatusObserver?.invalidate()
         currentPlaybackTask?.cancel()
         preloadingTask?.cancel()

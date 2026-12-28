@@ -133,8 +133,11 @@ final class UpdateManager {
             request.setValue("OrcaMusic/\(currentVersion)", forHTTPHeaderField: "User-Agent")
             request.timeoutInterval = 10
 
-            let (data, response) = try await URLSession.shared.data(for: request)
-            guard let httpResponse = response as? HTTPURLResponse, (200...299).contains(httpResponse.statusCode) else {
+            let (data, httpResponse) = try await NetworkResilience.fetchData(
+                for: request,
+                session: NetworkResilience.apiSession
+            )
+            guard (200...299).contains(httpResponse.statusCode) else {
                 if isUserInitiated {
                     errorMessage = "检查更新失败，请稍后重试".localized
                 }
@@ -344,8 +347,10 @@ final class UpdateManager {
         }
         var request = URLRequest(url: url)
         request.timeoutInterval = 15
-        guard let (data, response) = try? await URLSession.shared.data(for: request),
-              let httpResp = response as? HTTPURLResponse,
+        guard let (data, httpResp) = try? await NetworkResilience.fetchData(
+                  for: request,
+                  session: NetworkResilience.apiSession
+              ),
               (200...299).contains(httpResp.statusCode),
               let text = String(data: data, encoding: .utf8) else {
             return nil

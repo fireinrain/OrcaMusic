@@ -155,6 +155,11 @@ extension PlayerManager {
                     }
                 }
 
+                // 每秒检查一次是否出现“进度在走但音量为 0”的竞态，发现问题立即恢复音量
+                if tickCounter % 4 == 0 {
+                    self.recoverSilentPlaybackIfNeeded()
+                }
+
                 // 1Hz 低频分支：秒级文本更新 + 预加载触发 + 交叉渐变触发（比 30Hz 少 30 倍无效判定）
                 let sec = Int(currentSeconds)
                 if self.currentSecond != sec {
@@ -214,9 +219,7 @@ extension PlayerManager {
                     self.resetPlaybackPosition()
                     self.player.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
                         Task { @MainActor [weak self] in
-                            self?.player.play()
-                            self?.isPlaying = true
-                            self?.updateNowPlaying()
+                            self?.resume()
                         }
                     }
                 case .all:

@@ -457,22 +457,85 @@ class RequestClient {
 
     // MARK: - HTTP 请求执行
 
-    /// 执行 HTTP 请求
+    /// 执行 HTTP 请求（内置瞬时错误重试与指数退避）
     /// - Parameter request: 配置好的 URLRequest
     /// - Returns: 元组（响应数据，HTTP 响应）
     /// - Throws: `NCMError.networkError` 如果请求失败
-    private func executeRequest(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
-        do {
-            let (data, response) = try await session.data(for: request)
-            guard let httpResponse = response as? HTTPURLResponse else {
-                throw NCMError.invalidResponse(detail: "响应不是 HTTP 响应")
+    func executeRequest(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        let maxAttempts = 3
+        var attempt = 1
+
+        while true {
+            if Task.isCancelled {
+                throw CancellationError()
             }
-            return (data, httpResponse)
-        } catch let error as NCMError {
-            throw error
-        } catch {
-            throw NCMError.networkError(statusCode: -1, message: "网络请求失败: \(error.localizedDescription)")
+            do {
+                let (data, response) = try await session.data(for: request)
+                guard let httpResponse = response as? HTTPURLResponse else {
+                    throw NCMError.invalidResponse(detail: "响应不是 HTTP 响应")
+                }
+                if attempt < maxAttempts, RequestClient.isRetryableHTTPStatus(httpResponse.statusCode) {
+                    try await RequestClient.sleepBeforeRetry(attempt: attempt)
+                    attempt += 1
+                    continue
+                }
+                return (data, httpResponse)
+            } catch let error as NCMError {
+                throw error
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch let error as URLError {
+                if error.code == .cancelled || Task.isCancelled {
+                    throw CancellationError()
+                }
+                if attempt < maxAttempts, RequestClient.isRetryableURLError(error.code) {
+                    try await RequestClient.sleepBeforeRetry(attempt: attempt)
+                    attempt += 1
+                    continue
+                }
+                throw NCMError.networkError(statusCode: -1, message: "网络请求失败: \(error.localizedDescription)")
+            } catch {
+                if Task.isCancelled {
+                    throw CancellationError()
+                }
+                throw NCMError.networkError(statusCode: -1, message: "网络请求失败: \(error.localizedDescription)")
+            }
         }
+    }
+
+    /// 判断 HTTP 状态码是否值得重试（请求超时 / 限流 / 服务端错误）
+    static func isRetryableHTTPStatus(_ statusCode: Int) -> Bool {
+        statusCode == 408 || statusCode == 429 || (500...599).contains(statusCode)
+    }
+
+    /// 判断 URLError 是否属于瞬时网络故障
+    static func isRetryableURLError(_ code: URLError.Code) -> Bool {
+        switch code {
+        case .timedOut,
+             .networkConnectionLost,
+             .notConnectedToInternet,
+             .cannotFindHost,
+             .cannotConnectToHost,
+             .dnsLookupFailed,
+             .resourceUnavailable,
+             .internationalRoamingOff,
+             .dataNotAllowed,
+             .callIsActive,
+             .secureConnectionFailed,
+             .cannotLoadFromNetwork:
+            return true
+        default:
+            return false
+        }
+    }
+
+    /// 指数退避 + 随机抖动，避免瞬时故障下的密集重试
+    static func sleepBeforeRetry(attempt: Int) async throws {
+        let base = 0.4 * pow(2.0, Double(max(0, attempt - 1)))
+        let capped = min(3.0, base)
+        let delay = capped * Double.random(in: 0.8...1.2)
+        let nanoseconds = UInt64(delay * 1_000_000_000)
+        try await Task.sleep(nanoseconds: nanoseconds)
     }
 
     // MARK: - 响应解析

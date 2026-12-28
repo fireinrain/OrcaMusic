@@ -73,7 +73,8 @@ public class NCMClient {
         cookie: String? = nil,
         domain: String? = nil,
         apiDomain: String? = nil,
-        serverUrl: String? = nil
+        serverUrl: String? = nil,
+        session: URLSession? = nil
     ) {
         // 创建会话管理器
         let sessionManager = SessionManager(
@@ -89,8 +90,8 @@ public class NCMClient {
             }
         }
 
-        // 创建请求客户端
-        self.requestClient = RequestClient(sessionManager: sessionManager)
+        // 创建请求客户端（可注入自定义 URLSession 以配置超时与重试）
+        self.requestClient = RequestClient(session: session ?? .shared, sessionManager: sessionManager)
 
         // 设置自定义域名
         if let domain = domain {
@@ -209,36 +210,18 @@ public class NCMClient {
         }.joined(separator: "&")
         urlRequest.httpBody = formBody.data(using: .utf8)
 
-        let (responseData, response) = try await URLSession.shared.data(for: urlRequest)
-        let httpResponse = response as? HTTPURLResponse
-        let statusCode = httpResponse?.statusCode ?? 200
+        let (responseData, httpResponse) = try await requestClient.executeRequest(urlRequest)
+        let statusCode = httpResponse.statusCode
         let ms = Int((CFAbsoluteTimeGetCurrent() - start) * 1000)
 
-        // 全局 5xx 服务端错误处理：自动重试一次
+        // 瞬时错误已在 executeRequest 中自动重试；仍为 5xx 视为最终失败
         if statusCode >= 500 {
             #if DEBUG
-            print("[NCM] ⚠️ 服务端错误 \(statusCode) \(route) [\(ms)ms]，1.5s 后重试...")
+            print("[NCM] ❌ 服务端错误 \(statusCode) \(route) [\(ms)ms]")
             #endif
-            try await Task.sleep(nanoseconds: 1_500_000_000)
-            let (retryData, retryResponse) = try await URLSession.shared.data(for: urlRequest)
-            let retryHttp = retryResponse as? HTTPURLResponse
-            let retryStatus = retryHttp?.statusCode ?? 200
-            let retryMs = Int((CFAbsoluteTimeGetCurrent() - start) * 1000)
-
-            if retryStatus >= 500 {
-                #if DEBUG
-                print("[NCM] ❌ 重试仍失败 \(retryStatus) \(route) [\(retryMs)ms]")
-                #endif
-                let msg = (try? JSONSerialization.jsonObject(with: retryData) as? [String: Any])?["msg"] as? String
-                    ?? "服务端错误"
-                throw NCMError.networkError(statusCode: retryStatus, message: msg)
-            }
-
-            // 重试成功，用重试的响应继续
-            return try parseProxyResponse(
-                data: retryData, httpResponse: retryHttp,
-                statusCode: retryStatus, route: route, uri: uri, ms: retryMs
-            )
+            let msg = (try? JSONSerialization.jsonObject(with: responseData) as? [String: Any])?["msg"] as? String
+                ?? "服务端错误"
+            throw NCMError.networkError(statusCode: statusCode, message: msg)
         }
 
         return try parseProxyResponse(

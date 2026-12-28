@@ -169,6 +169,8 @@ extension PlayerManager {
     }
 
     func setupItemStatusObserver(for item: AVPlayerItem, songId: Int) {
+        itemStatusObserver?.invalidate()
+        removeItemNotificationObservers()
         itemStatusObserver = item.observe(\.status, options: [.new]) { [weak self] observedItem, _ in
             Task { @MainActor [weak self] in
                 guard let self else { return }
@@ -188,9 +190,43 @@ extension PlayerManager {
                 }
             }
         }
+
+        let failedToken = NotificationCenter.default.addObserver(
+            forName: AVPlayerItem.failedToPlayToEndTimeNotification,
+            object: item,
+            queue: .main
+        ) { [weak self, weak item] notification in
+            Task { @MainActor [weak self] in
+                guard let self, let item, self.player.currentItem === item, self.currentSong?.id == songId else { return }
+                let errMsg = (notification.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error)?.localizedDescription
+                    ?? item.error?.localizedDescription
+                    ?? "未知错误"
+                AppLogger.playback.error("音频播放中断 (songId: \(songId)): \(errMsg, privacy: .private)")
+                self.isPlaying = false
+                self.isLoading = false
+                self.updateNowPlaying()
+                self.handlePlaybackFailure(for: songId)
+            }
+        }
+        let stalledToken = NotificationCenter.default.addObserver(
+            forName: AVPlayerItem.playbackStalledNotification,
+            object: item,
+            queue: .main
+        ) { [weak self, weak item] _ in
+            Task { @MainActor [weak self] in
+                guard let self, let item, self.player.currentItem === item, self.currentSong?.id == songId else { return }
+                AppLogger.playback.warning("音频缓冲不足，播放暂时卡顿，等待自动恢复 (songId: \(songId))")
+            }
+        }
+        itemNotificationTokens = [failedToken, stalledToken]
     }
 
     func handlePlaybackFailure(for songId: Int) {
+        let now = Date()
+        if now.timeIntervalSince(lastFailureHandledAt) < 1.0 {
+            return
+        }
+        lastFailureHandledAt = now
         failureConsecutiveCount += 1
         guard failureConsecutiveCount <= 3, playlist.count > 1 else {
             failureConsecutiveCount = 0
@@ -258,13 +294,14 @@ extension PlayerManager {
         }
     }
 
-    /// 平滑切换音频项目：微淡出后立即换轨起播，频谱探针异步挂载不阻塞首帧出声
+    /// 平滑切换音频项目：微淡出后立即换轨起播；音频探针在换轨前挂载，避免播放中异步修改 audioMix
     func smoothlyTransitionToItem(
         _ item: AVPlayerItem,
         forSongId songId: Int,
         sessionId: UUID? = nil
     ) async {
         let activeSession = sessionId ?? currentSessionId
+        let targetVol = Float(volume * sleepFadeGain)
         guard currentSessionId == activeSession, currentSong?.id == songId, !Task.isCancelled else { return }
 
         if (player.timeControlStatus == .playing || player.rate > 0) && player.volume > 0.02 {
@@ -272,8 +309,8 @@ extension PlayerManager {
             for step in 1...5 {
                 player.volume = startVol * Float(5 - step) / 5.0
                 try? await Task.sleep(for: .milliseconds(4))
-                guard !Task.isCancelled, currentSessionId == activeSession else {
-                    player.volume = Float(volume)
+                guard !Task.isCancelled, currentSessionId == activeSession, currentSong?.id == songId else {
+                    restorePlayerVolumeIfActive(sessionId: activeSession, songId: songId)
                     return
                 }
             }
@@ -281,27 +318,34 @@ extension PlayerManager {
 
         player.volume = 0
         player.pause()
-        guard currentSessionId == activeSession, currentSong?.id == songId, !Task.isCancelled else { return }
+        guard currentSessionId == activeSession, currentSong?.id == songId, !Task.isCancelled else {
+            restorePlayerVolumeIfActive(sessionId: activeSession, songId: songId)
+            return
+        }
 
         setupItemStatusObserver(for: item, songId: songId)
-        player.replaceCurrentItem(with: item)
 
-        // 若频谱动效开启，并发挂载音频探针（与 AVPlayer 缓冲并行，不再串行拖慢首帧出声）
+        // 先挂载音频探针，再替换当前项，避免播放开始后才异步写入 audioMix 导致偶发无声
         if MenuBarIconManager.shared.isAnimationEnabled {
-            Task { @MainActor in
-                await AudioSpectrumManager.shared.attachTap(to: item)
-            }
+            await AudioSpectrumManager.shared.attachTap(to: item)
         }
+        guard currentSessionId == activeSession, currentSong?.id == songId, !Task.isCancelled else {
+            restorePlayerVolumeIfActive(sessionId: activeSession, songId: songId)
+            return
+        }
+
+        player.replaceCurrentItem(with: item)
 
         let isReady = await waitUntilReadyToPlay(item)
         guard isReady, currentSessionId == activeSession, currentSong?.id == songId, !Task.isCancelled else {
-            if !isReady && currentSessionId == activeSession && currentSong?.id == songId {
-                isLoading = false
+            if currentSessionId == activeSession && currentSong?.id == songId {
+                if !isReady { isLoading = false }
+                restorePlayerVolumeIfActive(sessionId: activeSession, songId: songId, targetVol: targetVol)
             }
             return
         }
 
-        player.volume = Float(volume * sleepFadeGain)
+        player.volume = targetVol
         player.play()
         isPlaying = true
         isLoading = false

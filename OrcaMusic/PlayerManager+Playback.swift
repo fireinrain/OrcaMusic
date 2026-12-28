@@ -19,6 +19,8 @@ extension PlayerManager {
         currentPlaybackTask?.cancel()
         qualityReloadTask?.cancel()
         volumeFadeTask?.cancel()
+        let targetVol = Float(volume * sleepFadeGain)
+        isPlaying = false
         if player.timeControlStatus == .playing && player.volume > 0.05 {
             let startVol = player.volume
             volumeFadeTask = Task { @MainActor [weak self] in
@@ -30,12 +32,12 @@ extension PlayerManager {
                 }
                 guard !Task.isCancelled, !self.isPlaying else { return }
                 self.player.pause()
-                self.player.volume = Float(self.volume)
+                self.player.volume = targetVol
             }
         } else {
             player.pause()
+            player.volume = targetVol
         }
-        isPlaying = false
         updateNowPlaying()
     }
 
@@ -57,6 +59,8 @@ extension PlayerManager {
                 guard !Task.isCancelled, self.isPlaying else { return }
                 self.player.volume = targetVol
             }
+        } else {
+            player.volume = 0
         }
     }
 
@@ -70,7 +74,9 @@ extension PlayerManager {
 
     func togglePlay() {
         if isPlaying {
+            volumeFadeTask?.cancel()
             player.pause()
+            player.volume = Float(volume * sleepFadeGain)
             isPlaying = false
             updateNowPlaying()
             return
@@ -99,19 +105,32 @@ extension PlayerManager {
                         self.play(song)
                         return
                     }
-                    self.player.play()
-                    self.isPlaying = true
-                    self.updateNowPlaying()
+                    self.resume()
                 }
             }
-            isPlaying = true
-            updateNowPlaying()
             return
         }
 
-        player.play()
-        isPlaying = true
-        updateNowPlaying()
+        resume()
+    }
+
+    /// 播放过程中若因任务取消/切换竞态导致主播放器音量被留在 0，自动恢复实际音量
+    func recoverSilentPlaybackIfNeeded() {
+        guard isPlaying, !isCrossfading, sleepFadeGain > 0.05, volume > 0.001 else { return }
+        let targetVol = Float(volume * sleepFadeGain)
+        guard targetVol > 0.001,
+              player.timeControlStatus == .playing,
+              player.currentItem?.status == .readyToPlay,
+              player.volume < 0.001 else { return }
+        AppLogger.playback.warning("检测到播放进行中但音量为 0，自动恢复音量")
+        volumeFadeTask?.cancel()
+        player.volume = targetVol
+    }
+
+    /// 仅在当前会话与歌曲仍生效时恢复音量，避免旧任务覆盖新会话状态
+    func restorePlayerVolumeIfActive(sessionId: UUID, songId: Int, targetVol: Float? = nil) {
+        guard currentSessionId == sessionId, currentSong?.id == songId, !isCrossfading else { return }
+        player.volume = targetVol ?? Float(volume * sleepFadeGain)
     }
 
     func next() {
@@ -222,14 +241,21 @@ extension PlayerManager {
 
             let item = Self.makePlayerItem(url: source.url)
             setupItemStatusObserver(for: item, songId: song.id)
-            player.replaceCurrentItem(with: item)
             if MenuBarIconManager.shared.isAnimationEnabled {
-                Task { @MainActor in await AudioSpectrumManager.shared.attachTap(to: item) }
+                await AudioSpectrumManager.shared.attachTap(to: item)
             }
+            guard !Task.isCancelled, currentSessionId == sessionId, currentSong?.id == song.id else {
+                if currentSessionId == sessionId { isLoading = false }
+                return
+            }
+            player.replaceCurrentItem(with: item)
 
             let isReady = await waitUntilReadyToPlay(item)
             guard isReady, !Task.isCancelled, currentSessionId == sessionId else {
-                if currentSessionId == sessionId { isLoading = false }
+                if currentSessionId == sessionId {
+                    isLoading = false
+                    restorePlayerVolumeIfActive(sessionId: sessionId, songId: song.id)
+                }
                 return
             }
             if currentPos > 0 {
@@ -237,9 +263,12 @@ extension PlayerManager {
                 let tolerance = CMTime(value: 20, timescale: 1000)
                 await player.seek(to: targetTime, toleranceBefore: tolerance, toleranceAfter: tolerance)
             }
-            if isPlaying {
-                player.volume = Float(volume * sleepFadeGain)
+            let targetVol = Float(volume * sleepFadeGain)
+            if isPlaying && !Task.isCancelled && currentSessionId == sessionId {
+                player.volume = targetVol
                 player.play()
+            } else {
+                restorePlayerVolumeIfActive(sessionId: sessionId, songId: song.id, targetVol: targetVol)
             }
             isLoading = false
             updateNowPlaying()
@@ -257,7 +286,10 @@ extension PlayerManager {
             }
         } catch {
             AppLogger.playback.error("切换音质重新加载失败: \(error.localizedDescription, privacy: .public)")
-            if currentSessionId == sessionId { isLoading = false }
+            if currentSessionId == sessionId {
+                isLoading = false
+                restorePlayerVolumeIfActive(sessionId: sessionId, songId: song.id)
+            }
         }
     }
 }
