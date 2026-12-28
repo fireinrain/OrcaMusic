@@ -153,7 +153,7 @@ struct HistoryView: View {
 
                 }
             }
-            .background(.ultraThinMaterial)
+            .background(StickyHeaderBackground())
         }
         .alert("清空播放历史".localized, isPresented: $showClearConfirm) {
             Button("取消".localized, role: .cancel) {}

@@ -74,7 +74,7 @@ struct AlbumDetailView: View {
                         .tableHeaderFrame(measuredWidth: tableWidth)
                 }
             }
-            .background(.ultraThinMaterial)
+            .background(StickyHeaderBackground())
             .zIndex(3)
         }
         .padding(.top, 6)

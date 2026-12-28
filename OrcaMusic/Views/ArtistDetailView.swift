@@ -89,7 +89,7 @@ struct ArtistDetailView: View {
                     .padding(.horizontal, 12)
                 }
             }
-            .background(.ultraThinMaterial)
+            .background(StickyHeaderBackground())
         }
         .padding(.top, 6)
         .task {
@@ -126,7 +126,8 @@ struct ArtistDetailView: View {
     private func songColumn(_ songs: [APISong], startIndex: Int) -> some View {
         VStack(spacing: 0) {
             LazyVStack(spacing: 0) {
-                ForEach(Array(songs.enumerated()), id: \.element.id) { index, song in
+                ForEach(songs.indices, id: \.self) { index in
+                    let song = songs[index]
                     UnifiedSongRow(
                         song: song,
                         index: startIndex + index + 1,

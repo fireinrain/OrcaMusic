@@ -86,16 +86,8 @@ struct NewSongRow: View {
 
             Spacer()
 
-            let liked = player.isLiked(song.id)
-            if isHovered || liked {
-                Button { player.toggleLike(for: song) } label: {
-                    Image(systemName: liked ? "heart.fill" : "heart")
-                        .font(.system(size: 12))
-                        .foregroundStyle(liked ? themeManager.accentColor : .secondary)
-                }
-                .buttonStyle(.plain)
+            NewSongLikeButton(song: song, isHovered: isHovered)
                 .padding(.trailing, 10)
-            }
 
             Text(song.durationText)
                 .font(.system(size: 12).monospacedDigit())
@@ -114,6 +106,26 @@ struct NewSongRow: View {
         )
         .contentShape(Rectangle())
         .onHover { isHovered = $0 }
+    }
+}
+
+/// 新歌行内的点赞按钮独立订阅喜欢状态，避免一次收藏导致整个新歌网格重算。
+private struct NewSongLikeButton: View {
+    let song: APISong
+    let isHovered: Bool
+    @Environment(PlayerManager.self) private var player
+    @Environment(ThemeManager.self) private var themeManager
+
+    var body: some View {
+        let liked = player.isLiked(song.id)
+        if isHovered || liked {
+            Button { player.toggleLike(for: song) } label: {
+                Image(systemName: liked ? "heart.fill" : "heart")
+                    .font(.system(size: 12))
+                    .foregroundStyle(liked ? themeManager.accentColor : .secondary)
+            }
+            .buttonStyle(.plain)
+        }
     }
 }
 

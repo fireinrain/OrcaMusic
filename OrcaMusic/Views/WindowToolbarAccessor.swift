@@ -448,6 +448,7 @@ final class ThinScrollerConfigurator {
 
     private var currentAccentColor: NSColor = NSColor(ThemeManager.shared.accentColor)
     private var didInstallObservers = false
+    private let configuredScrollViews = NSHashTable<NSScrollView>.weakObjects()
     private nonisolated(unsafe) var observerTokens: [NSObjectProtocol] = []
 
     deinit {
@@ -496,6 +497,7 @@ final class ThinScrollerConfigurator {
         ) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
+                self.configuredScrollViews.removeAllObjects()
                 for window in NSApp?.windows ?? [] {
                     self.applyOverlayStyle(in: window.contentView)
                 }
@@ -505,6 +507,10 @@ final class ThinScrollerConfigurator {
     }
 
     func configure(_ scrollView: NSScrollView) {
+        if scrollView.scrollerStyle == .overlay && configuredScrollViews.contains(scrollView) {
+            return
+        }
+
         if scrollView.scrollerStyle != .overlay {
             scrollView.scrollerStyle = .overlay
         }
@@ -518,6 +524,7 @@ final class ThinScrollerConfigurator {
                 scrollView.horizontalScroller = $0
             }
         }
+        configuredScrollViews.add(scrollView)
     }
 
     func applyOverlayStyle(in rootView: NSView?) {

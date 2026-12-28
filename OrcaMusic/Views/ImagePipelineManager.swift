@@ -229,11 +229,40 @@ actor ImagePipelineManager {
         }
     }
 
+    private enum ImageSource: Sendable {
+        case remote(String)
+        case local(URL)
+    }
+
     /// 内存快查不跳 actor；未命中时统一进入去重管线（磁盘读+网络下载+下采样全链路去重并真正传播取消）
     nonisolated func loadImage(for urlString: String?, targetSize: CGFloat, scale: CGFloat = 2.0) async -> NSImage? {
         guard let urlStr = urlString, !urlStr.isEmpty else { return nil }
+        return await loadImage(
+            source: .remote(urlStr),
+            cacheKeySource: urlStr,
+            targetSize: targetSize,
+            scale: scale
+        )
+    }
+
+    /// 本地封面与远程封面共用同一内存缓存、并发限流与取消传播管线，避免列表中的本地解码绕过限流
+    nonisolated func loadImage(forFileURL url: URL, targetSize: CGFloat, scale: CGFloat = 2.0) async -> NSImage? {
+        await loadImage(
+            source: .local(url),
+            cacheKeySource: url.path,
+            targetSize: targetSize,
+            scale: scale
+        )
+    }
+
+    private nonisolated func loadImage(
+        source: ImageSource,
+        cacheKeySource: String,
+        targetSize: CGFloat,
+        scale: CGFloat
+    ) async -> NSImage? {
         let targetPixelSize = max(32, targetSize * scale)
-        let cacheKey = Self.cacheKey(for: urlStr, targetSize: targetSize, scale: scale)
+        let cacheKey = Self.cacheKey(for: cacheKeySource, targetSize: targetSize, scale: scale)
 
         // 1. 零 actor 跳变直查内存缓存
         if let cached = SongThumbnailCache.shared.image(forKey: cacheKey) {
@@ -241,7 +270,7 @@ actor ImagePipelineManager {
         }
 
         return await loadUncachedImage(
-            urlStr: urlStr,
+            source: source,
             targetSize: targetSize,
             targetPixelSize: targetPixelSize,
             cacheKey: cacheKey
@@ -249,7 +278,7 @@ actor ImagePipelineManager {
     }
 
     private func loadUncachedImage(
-        urlStr: String,
+        source: ImageSource,
         targetSize: CGFloat,
         targetPixelSize: CGFloat,
         cacheKey: String
@@ -273,25 +302,31 @@ actor ImagePipelineManager {
             taskGeneration = generation
 
             // 使用 Task.detached 彻底脱离 ImagePipelineManager actor 执行器，避免磁盘 I/O 与解码阻塞取消回调；
-            // 同时将磁盘解码与网络下载统一纳入并发限流，防止快速滚动时多核同时解码导致 CPU 飙升
-            let task = Task.detached(priority: .userInitiated) { [weak self] () -> CGImage? in
+            // 同时将磁盘解码、本地解码与网络下载统一纳入并发限流，防止快速滚动时多核同时解码导致 CPU 飙升
+            let task = Task.detached(priority: .utility) { [weak self] () -> CGImage? in
                 guard let self, !Task.isCancelled else { return nil }
                 await self.acquireSlot()
                 let result: CGImage?
                 if Task.isCancelled {
                     result = nil
-                } else if let diskCG = Self.loadFromDisk(cacheKey: cacheKey, targetPixelSize: targetPixelSize) {
-                    Self.storeMemoryCache(cgImage: diskCG, targetSize: targetSize, cacheKey: cacheKey)
-                    result = diskCG
-                } else if let cgThumb = await Self.fetchAndDecodeCGImage(
-                    urlStr: urlStr,
-                    targetPixelSize: targetPixelSize,
-                    cacheKey: cacheKey
-                ) {
-                    Self.storeMemoryCache(cgImage: cgThumb, targetSize: targetSize, cacheKey: cacheKey)
-                    result = cgThumb
                 } else {
-                    result = nil
+                    var diskCG: CGImage?
+                    if case .remote = source {
+                        diskCG = Self.loadFromDisk(cacheKey: cacheKey, targetPixelSize: targetPixelSize)
+                    }
+                    if let diskCG {
+                        Self.storeMemoryCache(cgImage: diskCG, targetSize: targetSize, cacheKey: cacheKey)
+                        result = diskCG
+                    } else if let cgThumb = await Self.fetchAndDecodeCGImage(
+                        source: source,
+                        targetPixelSize: targetPixelSize,
+                        cacheKey: cacheKey
+                    ) {
+                        Self.storeMemoryCache(cgImage: cgThumb, targetSize: targetSize, cacheKey: cacheKey)
+                        result = cgThumb
+                    } else {
+                        result = nil
+                    }
                 }
                 await self.releaseSlot()
                 return result
@@ -344,44 +379,55 @@ actor ImagePipelineManager {
     }
 
     private nonisolated static func fetchAndDecodeCGImage(
-        urlStr: String,
+        source: ImageSource,
         targetPixelSize: CGFloat,
         cacheKey: String
     ) async -> CGImage? {
-        let fetchUrlStr = appendingCDNThumbnailParam(to: urlStr, pixelSize: Int(targetPixelSize))
-        guard let url = URL(string: fetchUrlStr) else { return nil }
+        switch source {
+        case .local(let url):
+            guard !Task.isCancelled else { return nil }
+            let cgThumb = downsample(url: url, maxPixelSize: targetPixelSize)
+            guard !Task.isCancelled else { return nil }
+            return cgThumb
 
-        if url.isFileURL {
-            return downsample(url: url, maxPixelSize: targetPixelSize)
-        }
+        case .remote(let urlStr):
+            let fetchUrlStr = appendingCDNThumbnailParam(to: urlStr, pixelSize: Int(targetPixelSize))
+            guard let url = URL(string: fetchUrlStr) else { return nil }
 
-        guard let (data, response) = try? await NetworkResilience.fetchData(
-                  from: url,
-                  session: NetworkResilience.imageSession
-              ),
-              response.statusCode == 200,
-              !Task.isCancelled else {
-            return nil
-        }
+            if url.isFileURL {
+                guard !Task.isCancelled else { return nil }
+                return downsample(url: url, maxPixelSize: targetPixelSize)
+            }
 
-        guard !Task.isCancelled,
-              let cgThumb = downsample(data: data, maxPixelSize: targetPixelSize) else {
-            return nil
-        }
+            guard let (data, response) = try? await NetworkResilience.fetchData(
+                      from: url,
+                      session: NetworkResilience.imageSession
+                  ),
+                  response.statusCode == 200,
+                  !Task.isCancelled else {
+                return nil
+            }
 
-        // 若 CDN 已返回压缩后的缩略图（<= 120KB，例如 ?param=400y400），直接落盘，彻底省去 CPU JPEG 重编码开销
-        if data.count <= 120_000 {
-            ThumbnailDiskCache.shared.setData(data, forKey: cacheKey)
-        } else {
-            Task.detached(priority: .utility) {
-                if let jpegData = encodeCGImageToJPEG(image: cgThumb) {
-                    ThumbnailDiskCache.shared.setData(jpegData, forKey: cacheKey)
+            guard !Task.isCancelled,
+                  let cgThumb = downsample(data: data, maxPixelSize: targetPixelSize) else {
+                return nil
+            }
+
+            // 若 CDN 已返回压缩后的缩略图（<= 120KB，例如 ?param=400y400），直接落盘，彻底省去 CPU JPEG 重编码开销
+            if data.count <= 120_000 {
+                ThumbnailDiskCache.shared.setData(data, forKey: cacheKey)
+            } else {
+                Task.detached(priority: .utility) {
+                    if let jpegData = encodeCGImageToJPEG(image: cgThumb) {
+                        ThumbnailDiskCache.shared.setData(jpegData, forKey: cacheKey)
+                    }
                 }
             }
-        }
 
-        return cgThumb
+            return cgThumb
+        }
     }
+
 }
 
 // MARK: - ImageIO 纯底层高质量硬解与下采样引擎
@@ -397,6 +443,7 @@ private nonisolated func downsample(source: CGImageSource, maxPixelSize: CGFloat
 }
 
 nonisolated func downsample(data: Data, maxPixelSize: CGFloat) -> CGImage? {
+    guard !Task.isCancelled else { return nil }
     let sourceOptions = [kCGImageSourceShouldCache: false] as CFDictionary
     guard let source = CGImageSourceCreateWithData(data as CFData, sourceOptions) else {
         return nil
@@ -405,6 +452,7 @@ nonisolated func downsample(data: Data, maxPixelSize: CGFloat) -> CGImage? {
 }
 
 nonisolated func downsample(url: URL, maxPixelSize: CGFloat) -> CGImage? {
+    guard !Task.isCancelled else { return nil }
     let sourceOptions = [kCGImageSourceShouldCache: false] as CFDictionary
     guard let source = CGImageSourceCreateWithURL(url as CFURL, sourceOptions) else {
         return nil

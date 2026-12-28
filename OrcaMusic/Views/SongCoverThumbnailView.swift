@@ -101,14 +101,10 @@ struct CachedAsyncCoverView: View {
             guard !Task.isCancelled else { return }
 
             if let local {
-                let targetPixelSize = max(32, size * 2)
-                let cgThumb = await Task.detached(priority: .userInitiated) {
-                    downsample(url: local, maxPixelSize: targetPixelSize)
-                }.value
-                guard !Task.isCancelled, let cgThumb else { return }
-                let img = NSImage(cgImage: cgThumb, size: CGSize(width: size, height: size))
-                SongThumbnailCache.shared.setImage(img, forKey: key)
-                self.coverImage = img
+                if let img = await ImagePipelineManager.shared.loadImage(forFileURL: local, targetSize: size, scale: 2.0),
+                   !Task.isCancelled {
+                    self.coverImage = img
+                }
                 return
             }
 

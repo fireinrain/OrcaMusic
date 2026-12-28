@@ -157,14 +157,33 @@ final class Phase3ArchitectureAndIsolationTests: XCTestCase {
 
         XCTAssertFalse(scroller.rect(for: .knob).isEmpty)
 
-        // CI runners have no on-screen window, so the flash animation never fades the
-        // knob in. Force the scroller visible to verify drawing deterministically.
-        scroller.alphaValue = 1
-        scroller.needsDisplay = true
-        scroller.display()
+        // CI runners have no on-screen window, so flash/appearance state can make
+        // cacheDisplay empty. Render the knob directly into a bitmap context to
+        // deterministically verify the custom scroller draws visible pixels.
+        let width = Int(ceil(scroller.bounds.width))
+        let height = Int(ceil(scroller.bounds.height))
+        XCTAssertGreaterThan(width, 0)
+        XCTAssertGreaterThan(height, 0)
 
-        let rep = try XCTUnwrap(scroller.bitmapImageRepForCachingDisplay(in: scroller.bounds))
-        scroller.cacheDisplay(in: scroller.bounds, to: rep)
+        let rep = try XCTUnwrap(NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: width,
+            pixelsHigh: height,
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        ))
+        let context = try XCTUnwrap(NSGraphicsContext(bitmapImageRep: rep))
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = context
+        context.cgContext.clear(CGRect(x: 0, y: 0, width: width, height: height))
+        scroller.drawKnob()
+        context.flushGraphics()
+        NSGraphicsContext.restoreGraphicsState()
 
         var renderedPixels = 0
         for y in 0..<rep.pixelsHigh {

@@ -2,16 +2,29 @@ import SwiftUI
 import AppKit
 import CoreImage
 
-/// 封面预模糊：缩小到 256 后一次性高斯模糊并缓存，漂移动画只动图层，不再逐帧整屏算 blur 120
+/// 封面预模糊：缩小到 256 后一次性高斯模糊并按 LRU 缓存，生成放在后台任务，避免切歌时阻塞主线程
 enum ArtworkBlurCache {
+    private static let lock = NSLock()
     private static var cache: [String: NSImage] = [:]
+    private static var recentKeys: [String] = []
+    private static let maxEntries = 8
     private static let context = CIContext()
 
     static func blurred(_ artwork: NSImage, songId: Int) -> NSImage? {
+        guard !Task.isCancelled else { return nil }
         let key = "\(songId)-\(ObjectIdentifier(artwork))"
-        if let hit = cache[key] { return hit }
+
+        lock.lock()
+        if let hit = cache[key] {
+            touch(key)
+            lock.unlock()
+            return hit
+        }
+        lock.unlock()
+
         guard let tiff = artwork.tiffRepresentation,
               let ci = CIImage(data: tiff) else { return nil }
+        guard !Task.isCancelled else { return nil }
         let scale = 256 / max(ci.extent.width, ci.extent.height)
         let small = ci.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
         let blurred = small.clampedToExtent()
@@ -21,11 +34,29 @@ enum ArtworkBlurCache {
                 kCIInputSaturationKey: 1.35,
                 kCIInputBrightnessKey: -0.12
             ])
-        guard let cg = context.createCGImage(blurred, from: small.extent) else { return nil }
+        guard !Task.isCancelled,
+              let cg = context.createCGImage(blurred, from: small.extent) else { return nil }
         let image = NSImage(cgImage: cg, size: NSSize(width: small.extent.width, height: small.extent.height))
-        if cache.count > 8 { cache.removeAll() }
-        cache[key] = image
+
+        lock.lock()
+        if cache[key] == nil {
+            cache[key] = image
+            touch(key)
+            while recentKeys.count > maxEntries {
+                let evicted = recentKeys.removeFirst()
+                cache.removeValue(forKey: evicted)
+            }
+        } else {
+            touch(key)
+        }
+        lock.unlock()
         return image
+    }
+
+    /// 调用方需持有 lock
+    private static func touch(_ key: String) {
+        recentKeys.removeAll { $0 == key }
+        recentKeys.append(key)
     }
 }
 
@@ -77,20 +108,23 @@ struct AmbientMeshGradientView: View {
     @State private var lastBlurred: NSImage?
     @State private var lastSongId: Int = -1
 
+    private struct BlurRequest: Equatable {
+        let songId: Int
+        let artworkID: ObjectIdentifier?
+    }
+
     var body: some View {
-        // 切歌时封面会先被清空，保留上一张模糊图直到新图就绪，避免黑闪
-        let currentBlurred = artwork.flatMap { ArtworkBlurCache.blurred($0, songId: songId) }
-        let shownBlurred = currentBlurred ?? lastBlurred
-        let shownId = currentBlurred != nil ? songId : lastSongId
+        // 切歌时封面会先被清空，保留上一张模糊图直到新图在后台生成完成，避免黑闪与主线程卡顿
+        let request = BlurRequest(songId: songId, artworkID: artwork.map(ObjectIdentifier.init))
         ZStack {
             // 封面本身放大重模糊铺满，静态背景
-            if let blurred = shownBlurred {
+            if let blurred = lastBlurred {
                 Image(nsImage: blurred)
                     .resizable()
                     .aspectRatio(contentMode: .fill)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .scaleEffect(1.5)
-                    .id(shownId)
+                    .id(lastSongId)
                     .transition(.opacity)
             } else {
                 Color.black
@@ -111,12 +145,16 @@ struct AmbientMeshGradientView: View {
         .ignoresSafeArea()
         .clipped()
         .allowsHitTesting(false)
-        .animation(.easeInOut(duration: 1.2), value: shownId)
-        .onChange(of: currentBlurred) { oldValue, newValue in
-            if let newValue {
-                lastBlurred = newValue
-                lastSongId = songId
-            }
+        .animation(.easeInOut(duration: 1.2), value: lastSongId)
+        .task(id: request) {
+            guard let artwork else { return }
+            let targetSongId = songId
+            let image = await Task.detached(priority: .userInitiated) {
+                ArtworkBlurCache.blurred(artwork, songId: targetSongId)
+            }.value
+            guard !Task.isCancelled, let image else { return }
+            lastBlurred = image
+            lastSongId = targetSongId
         }
     }
 }

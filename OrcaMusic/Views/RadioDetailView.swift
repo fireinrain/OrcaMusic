@@ -77,7 +77,7 @@ struct RadioDetailView: View {
                 .padding(.horizontal, 24)
                 .padding(.bottom, 6)
             }
-            .background(.ultraThinMaterial)
+            .background(StickyHeaderBackground())
             .zIndex(2)
         }
         .task { await loadData() }

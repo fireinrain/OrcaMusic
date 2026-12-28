@@ -98,17 +98,41 @@ final class FluidAuraNSView: NSView {
     private var hasAppliedPaletteTextures: Bool = false
     private var lastBounds: CGSize = .zero
     private var hasConfiguredLayout: Bool = false
+    private var reduceMotionEnabled: Bool = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    private nonisolated(unsafe) var reduceMotionObserver: NSObjectProtocol?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         setupLayers()
         setupVisibilityObserver()
+        setupReduceMotionObserver()
     }
 
     required init?(coder: NSCoder) {
         super.init(coder: coder)
         setupLayers()
         setupVisibilityObserver()
+        setupReduceMotionObserver()
+    }
+
+    deinit {
+        if let reduceMotionObserver {
+            NotificationCenter.default.removeObserver(reduceMotionObserver)
+        }
+    }
+
+    private func setupReduceMotionObserver() {
+        reduceMotionObserver = NotificationCenter.default.addObserver(
+            forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.reduceMotionEnabled = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+                self.applyAnimationSpeed()
+            }
+        }
     }
 
     private func setupVisibilityObserver() {
@@ -307,7 +331,8 @@ final class FluidAuraNSView: NSView {
 
     private func applyAnimationSpeed() {
         guard let rootLayer = self.layer else { return }
-        setCALayer(rootLayer, animating: isPlaying && isWindowVisible && window != nil)
+        let shouldAnimate = isPlaying && isWindowVisible && window != nil && !reduceMotionEnabled
+        setCALayer(rootLayer, animating: shouldAnimate)
     }
 
     private func makeLissajousPath(

@@ -94,7 +94,7 @@ struct PlaylistSquareView: View {
             }
             .padding(.horizontal, 28)
             .padding(.top, 14)
-            .background(.ultraThinMaterial)
+            .background(StickyHeaderBackground())
         }
         .task(id: selectedCategory) {
             await loadPlaylists(refresh: true)

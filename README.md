@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Release-v0.4.7-0071e3?style=flat-square" alt="Version" />
+  <img src="https://img.shields.io/badge/Release-v0.4.8-0071e3?style=flat-square" alt="Version" />
   <img src="https://img.shields.io/badge/Platform-macOS%2014.0%2B-black?style=flat-square&logo=apple" alt="Platform" />
   <img src="https://img.shields.io/badge/Language-Swift%205%20%2F%206-F05138?style=flat-square&logo=swift" alt="Language" />
   <img src="https://img.shields.io/badge/Framework-SwiftUI%20%2F%20Observation-0071e3?style=flat-square" alt="Framework" />
@@ -360,6 +360,15 @@ sudo xattr -dr com.apple.quarantine /Applications/OrcaMusic.app
 ---
 
 ## 📝 更新日志 (Release Notes)
+
+### [v0.4.8] - 2026-12-28
+- **⚡️ 滚动性能优化**：重写 macOS 14 横向轮播布局测量，移除滚动过程中的 SwiftUI Preference / GeometryReader 高频刷新，改由 `NSScrollView` 直接观察尺寸与位置变化。
+- **🖼️ 图片与列表性能**：本地封面纳入统一并发限流与缓存管线；侧边栏、首页、广播、搜索历史与歌曲行改为懒加载或缩小观察范围，减少滚动时整行重算。
+- **🎨 背景与材质优化**：夜景散景背景改为离屏渲染缓存，歌词封面模糊改为异步 LRU 缓存，吸顶标题栏使用轻量背景替代实时毛玻璃，并支持系统「减弱动态效果」。
+- **🔍 搜索分页**：搜索结果恢复滚动瀑布式加载，支持 `limit + offset` 分页、自动去重、底部加载指示、搜索切换取消与过期响应隔离。
+- **🔊 播放稳定性**：修复换曲、取消淡入淡出、音质切换等场景下音量可能停留为 0 导致「进度在走但没声音」的问题，并增加播放失败与卡顿通知处理及静音自动恢复。
+- **🌐 网络稳定性**：统一 API、图片与媒体下载超时配置，为瞬时网络错误、限流及服务端异常增加指数退避重试，并支持任务取消。
+- **⬆️ 上游功能合并**：合并上游 `v0.4.7` 更新，引入桌面歌词、热门歌手、我喜欢的音乐、表格列与多语言等改进；继续支持 macOS 14.0+ 与 Xcode 16.2 / Xcode 27 双工具链。
 
 ### [v0.4.6] - 2026-12-24
 - **🎤 歌词**：仅真实 YRC 逐字时间轴才逐字扫光，行级歌词整行高亮不假扫；逐字换行按词流式排版；高光纯白、底色灰；歌词页背景改为封面预模糊静态背景，切歌平滑交叉淡入，CPU 从约 35% 降到约 10%。

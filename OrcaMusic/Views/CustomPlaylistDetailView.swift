@@ -79,7 +79,7 @@ struct CustomPlaylistDetailView: View {
                         .tableHeaderFrame(measuredWidth: tableWidth)
                 }
             }
-            .background(.ultraThinMaterial)
+            .background(StickyHeaderBackground())
             .zIndex(1)
         }
         .padding(.top, 6)

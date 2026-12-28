@@ -269,8 +269,8 @@ struct HotArtistsSection: View {
             }
 
             LazyVGrid(columns: gridColumns, spacing: 16) {
-                ForEach(Array(artists.dropFirst(3).enumerated()), id: \.element.id) { index, artist in
-                    smallCard(artist, rank: index + 4)
+                ForEach(artists.dropFirst(3).indices, id: \.self) { index in
+                    smallCard(artists[index], rank: index + 1)
                 }
             }
         }

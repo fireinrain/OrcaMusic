@@ -49,7 +49,7 @@ struct SongsView: View {
                     SongTableHeader()
                 }
             }
-            .background(.ultraThinMaterial)
+            .background(StickyHeaderBackground())
         }
         .task { await loadSongs() }
     }

@@ -79,9 +79,10 @@ struct ContentView: View {
             } detail: {
                 Group {
                 ZStack {
-                    // 详情区底色铺满标题栏区域，不然顶部露一条黑
+                    // 详情区底色铺满标题栏区域，不然顶部露一条黑；
+                    // 窗口本身已是 thinMaterial，这里用轻量半透明底色避免再叠一层全屏实时模糊
                     Rectangle()
-                        .fill(.ultraThinMaterial)
+                        .fill(Color(nsColor: .windowBackgroundColor).opacity(0.58))
                         .ignoresSafeArea(.container, edges: .top)
                     // 主题流光氛围背景 (优雅通透，自适应随主题平滑渐变)
                     contentThemeBackground

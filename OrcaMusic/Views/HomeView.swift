@@ -54,7 +54,7 @@ struct HomeView: View {
                         if !banners.isEmpty {
                             ScrollViewReader { bannerProxy in
                                 HorizontalCarouselContainer {
-                                    HStack(alignment: .top, spacing: 20) {
+                                    LazyHStack(alignment: .top, spacing: 20) {
                                         ForEach(banners.indexed(), id: \.index) { item in
                                             let idx = item.index
                                             let banner = item.element
@@ -92,7 +92,7 @@ struct HomeView: View {
                                 }
                                 ScrollViewReader { playlistProxy in
                                     HorizontalCarouselContainer(arrowVerticalOffset: -22) {
-                                        HStack(alignment: .top, spacing: 18) {
+                                        LazyHStack(alignment: .top, spacing: 18) {
                                             ForEach(playlists.indexed(), id: \.index) { item in
                                                 let idx = item.index
                                                 let playlist = item.element
@@ -159,7 +159,7 @@ struct HomeView: View {
                                     selection = "chart"
                                 }
                                 HorizontalCarouselContainer(arrowVerticalOffset: -12) {
-                                    HStack(alignment: .top, spacing: 18) {
+                                    LazyHStack(alignment: .top, spacing: 18) {
                                         ForEach(artists) { artist in
                                             Button {
                                                 selection = "artist_\(artist.id)"
@@ -198,7 +198,7 @@ struct HomeView: View {
                                     selection = "chart"
                                 }
                                 HorizontalCarouselContainer(arrowVerticalOffset: -22) {
-                                    HStack(alignment: .top, spacing: 18) {
+                                    LazyHStack(alignment: .top, spacing: 18) {
                                         ForEach(albums) { album in
                                             AlbumGridCard(
                                                 album: album,

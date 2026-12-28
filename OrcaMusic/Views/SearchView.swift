@@ -54,9 +54,16 @@ struct SearchView: View {
     @State private var results: [APISong] = []
     @State private var hotSearches: [HotSearchItem] = []
     @State private var isSearching = false
+    @State private var isLoadingMore = false
     @State private var searchTask: Task<Void, Never>?
+    @State private var searchToken = UUID()
+    @State private var currentQuery = ""
+    @State private var nextOffset = 0
+    @State private var hasMore = false
     @State private var historyManager = SearchHistoryManager.shared
     @FocusState private var isSearchFocused: Bool
+
+    private let pageSize = 30
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -85,8 +92,9 @@ struct SearchView: View {
                 }
                 if !searchText.isEmpty {
                     Button {
+                        searchTask?.cancel()
                         searchText = ""
-                        results = []
+                        resetSearchState()
                     } label: {
                         Image(systemName: "xmark.circle.fill")
                             .foregroundStyle(.secondary)
@@ -98,18 +106,26 @@ struct SearchView: View {
             .background(.quaternary, in: RoundedRectangle(cornerRadius: 10))
             .padding(.horizontal, 24)
             .onChange(of: searchText) {
+                let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !query.isEmpty else {
+                    searchTask?.cancel()
+                    resetSearchState()
+                    return
+                }
+                if query == currentQuery && (isSearching || isLoadingMore) {
+                    return
+                }
                 searchTask?.cancel()
                 searchTask = Task {
                     try? await Task.sleep(for: .milliseconds(400))
-                    if !Task.isCancelled && !searchText.trimmingCharacters(in: .whitespaces).isEmpty {
-                        performSearch()
-                    }
+                    guard !Task.isCancelled else { return }
+                    performSearch()
                 }
             }
 
             if searchText.isEmpty {
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 20) {
+                    LazyVStack(alignment: .leading, spacing: 20) {
                         // 1. 最近搜索历史 (Search History)
                         if !historyManager.history.isEmpty {
                             VStack(alignment: .leading, spacing: 10) {
@@ -217,6 +233,29 @@ struct SearchView: View {
                     LazyVStack(spacing: 0) {
                         ForEach(results.indexed()) { item in
                             UnifiedSongRow(song: item.element, index: item.index + 1, allSongs: results)
+                                .onAppear {
+                                    if item.index >= max(results.count - 6, 0) {
+                                        loadMoreIfNeeded()
+                                    }
+                                }
+                        }
+
+                        if hasMore {
+                            HStack {
+                                Spacer()
+                                if isLoadingMore {
+                                    ProgressView()
+                                        .controlSize(.small)
+                                } else {
+                                    Color.clear
+                                        .frame(width: 1, height: 1)
+                                }
+                                Spacer()
+                            }
+                            .frame(height: 44)
+                            .onAppear {
+                                loadMoreIfNeeded()
+                            }
                         }
                     }
                     .padding(.bottom, 80)
@@ -235,15 +274,84 @@ struct SearchView: View {
         // 保存到搜索历史
         historyManager.add(query)
 
-        Task {
-            isSearching = true
-            defer { isSearching = false }
-            do {
-                results = try await NetworkManager.shared.search(keywords: query)
-            } catch {
-                AppLogger.ui.error("搜索失败: \(error.localizedDescription, privacy: .public)")
+        searchTask?.cancel()
+        let token = UUID()
+        searchToken = token
+        currentQuery = query
+        results = []
+        nextOffset = 0
+        hasMore = false
+        isLoadingMore = false
+        isSearching = true
+
+        searchTask = Task {
+            await loadSearchPage(query: query, offset: 0, token: token, replace: true)
+        }
+    }
+
+    private func loadMoreIfNeeded() {
+        guard hasMore, !isSearching, !isLoadingMore, !currentQuery.isEmpty else { return }
+
+        let query = currentQuery
+        let offset = nextOffset
+        let token = searchToken
+        isLoadingMore = true
+
+        searchTask = Task {
+            await loadSearchPage(query: query, offset: offset, token: token, replace: false)
+        }
+    }
+
+    private func loadSearchPage(query: String, offset: Int, token: UUID, replace: Bool) async {
+        defer {
+            if searchToken == token {
+                if replace {
+                    isSearching = false
+                } else {
+                    isLoadingMore = false
+                }
             }
         }
+
+        do {
+            let page = try await NetworkManager.shared.search(
+                keywords: query,
+                limit: pageSize,
+                offset: offset
+            )
+            guard !Task.isCancelled, searchToken == token, currentQuery == query else { return }
+
+            if replace {
+                results = page
+            } else {
+                let existingIds = Set(results.map(\.id))
+                let newSongs = page.filter { !existingIds.contains($0.id) }
+                guard !newSongs.isEmpty else {
+                    hasMore = false
+                    return
+                }
+                results.append(contentsOf: newSongs)
+            }
+
+            nextOffset = offset + page.count
+            hasMore = page.count >= pageSize
+        } catch is CancellationError {
+            return
+        } catch {
+            guard searchToken == token else { return }
+            AppLogger.ui.error("搜索失败: \(error.localizedDescription, privacy: .public)")
+            hasMore = false
+        }
+    }
+
+    private func resetSearchState() {
+        searchToken = UUID()
+        currentQuery = ""
+        results = []
+        nextOffset = 0
+        hasMore = false
+        isLoadingMore = false
+        isSearching = false
     }
 
     private func loadHotSearches() async {

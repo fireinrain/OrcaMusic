@@ -54,7 +54,7 @@ struct DailyRecommendView: View {
                 }
             }
             .frame(height: 200)
-            .background(.ultraThinMaterial)
+            .background(StickyHeaderBackground())
             .zIndex(2)
         }
         .task { await loadDailySongs() }

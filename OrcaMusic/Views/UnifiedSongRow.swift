@@ -34,10 +34,6 @@ struct UnifiedSongRow: View {
 
     var body: some View {
         let isCurrent = player.currentSong?.id == song.id
-        let isLiked = player.isLiked(song.id)
-        let isDownloaded = DownloadManager.shared.downloadedSongIds.contains(song.id)
-        let isDownloading = DownloadManager.shared.isDownloading(song.id)
-        let showActions = isHovered || isLiked || isDownloaded || isDownloading
 
         let cols = SongTableLayout.columns(totalWidth: tableWidth > 0 ? tableWidth : 900, horizontalPadding: horizontalPadding,
                                            trailingWidth: showLikeColumn ? 130 : 60, showArtist: showArtist, showAlbum: showAlbum,
@@ -95,22 +91,13 @@ struct UnifiedSongRow: View {
                     SongQualityBadge(song: song)
 
                     // 保持固定布局占位，仅透明度切换，避免滚动过程中的文本重排与布局抖动 (Layout Thrashing)
-                    HStack(spacing: 8) {
-                        if showInlineLike {
-                            Button {
-                                player.toggleLike(for: song)
-                            } label: {
-                                Image(systemName: isLiked ? "heart.fill" : "heart")
-                                    .font(.system(size: 13))
-                                    .foregroundStyle(isLiked ? themeManager.accentColor : .secondary)
-                            }
-                            .buttonStyle(.plain)
-                        }
-                        DownloadButton(song: song, iconSize: showInlineLike ? 13 : 11, hasContextMenu: false)
-                    }
-                    .opacity(showActions ? 1 : 0)
-                    .allowsHitTesting(showActions)
-                    .focusable(false)
+                    SongRowInlineActions(
+                        song: song,
+                        isHovered: isHovered,
+                        showInlineLike: showInlineLike,
+                        downloadIconSize: showInlineLike ? 13 : 11,
+                        spacing: 8
+                    )
                 }
             }
             .frame(width: cols.title, alignment: .leading)

@@ -105,20 +105,6 @@ private struct ModernHorizontalCarouselContainer<Content: View>: View {
 
 // MARK: - macOS 14 Fallback
 
-private struct CarouselContentFramePreferenceKey: PreferenceKey {
-    static var defaultValue: CGRect = .zero
-    static func reduce(value: inout CGRect, nextValue: () -> CGRect) {
-        value = nextValue()
-    }
-}
-
-private struct CarouselContainerWidthPreferenceKey: PreferenceKey {
-    static var defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
-        value = max(value, nextValue())
-    }
-}
-
 @MainActor
 private final class LegacyScrollProxy {
     weak var scrollView: NSScrollView?
@@ -140,22 +126,35 @@ private final class LegacyScrollProxy {
     }
 }
 
+/// 直接在 NSScrollView 层监听滚动与内容尺寸变化，避免 SwiftUI GeometryReader/PreferenceKey 在每帧滚动时
+/// 触发额外布局与视图求值；只有内容高度或左右箭头可用状态真正变化时才写入 @State。
 private struct LegacyScrollViewAccessor: NSViewRepresentable {
     let onResolve: (NSScrollView) -> Void
+    let onGeometryChange: (_ offsetX: CGFloat, _ contentWidth: CGFloat, _ containerWidth: CGFloat, _ contentHeight: CGFloat) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeNSView(context: Context) -> Viewer {
         let view = Viewer()
-        view.onResolve = onResolve
+        let coordinator = context.coordinator
+        view.onResolve = { [weak coordinator] scrollView in
+            coordinator?.attach(to: scrollView)
+        }
         return view
     }
 
     func updateNSView(_ nsView: Viewer, context: Context) {
-        nsView.onResolve = onResolve
+        context.coordinator.onGeometryChange = onGeometryChange
+        let coordinator = context.coordinator
+        nsView.onResolve = { [weak coordinator] scrollView in
+            coordinator?.attach(to: scrollView)
+        }
         nsView.resolve()
     }
 
     final class Viewer: NSView {
         var onResolve: ((NSScrollView) -> Void)?
+        private weak var resolvedScrollView: NSScrollView?
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
@@ -170,8 +169,94 @@ private struct LegacyScrollViewAccessor: NSViewRepresentable {
         func resolve() {
             DispatchQueue.main.async { [weak self] in
                 guard let self, let scrollView = self.enclosingScrollView else { return }
+                guard self.resolvedScrollView !== scrollView else { return }
+                self.resolvedScrollView = scrollView
                 self.onResolve?(scrollView)
             }
+        }
+    }
+
+    final class Coordinator {
+        var onGeometryChange: ((_ offsetX: CGFloat, _ contentWidth: CGFloat, _ containerWidth: CGFloat, _ contentHeight: CGFloat) -> Void)?
+
+        private weak var scrollView: NSScrollView?
+        private weak var observedDocumentView: NSView?
+        private var boundsToken: NSObjectProtocol?
+        private var scrollViewFrameToken: NSObjectProtocol?
+        private var documentFrameToken: NSObjectProtocol?
+
+        deinit {
+            removeObservers()
+        }
+
+        func attach(to scrollView: NSScrollView) {
+            guard self.scrollView !== scrollView else {
+                refresh()
+                return
+            }
+            removeObservers()
+            self.scrollView = scrollView
+
+            scrollView.postsFrameChangedNotifications = true
+            scrollView.contentView.postsBoundsChangedNotifications = true
+
+            boundsToken = NotificationCenter.default.addObserver(
+                forName: NSView.boundsDidChangeNotification,
+                object: scrollView.contentView,
+                queue: .main
+            ) { [weak self] _ in
+                self?.refresh()
+            }
+            scrollViewFrameToken = NotificationCenter.default.addObserver(
+                forName: NSView.frameDidChangeNotification,
+                object: scrollView,
+                queue: .main
+            ) { [weak self] _ in
+                self?.refresh()
+            }
+
+            observeDocumentView(scrollView.documentView)
+            refresh()
+        }
+
+        func refresh() {
+            guard let scrollView, let documentView = scrollView.documentView else { return }
+            if observedDocumentView !== documentView {
+                observeDocumentView(documentView)
+            }
+            let clipView = scrollView.contentView
+            let offsetX = max(0, clipView.bounds.origin.x)
+            let containerWidth = clipView.bounds.width
+            let contentWidth = documentView.frame.width
+            let contentHeight = documentView.frame.height
+            onGeometryChange?(offsetX, contentWidth, containerWidth, contentHeight)
+        }
+
+        private func observeDocumentView(_ documentView: NSView?) {
+            if let documentFrameToken {
+                NotificationCenter.default.removeObserver(documentFrameToken)
+                self.documentFrameToken = nil
+            }
+            observedDocumentView = documentView
+            guard let documentView else { return }
+            documentView.postsFrameChangedNotifications = true
+            documentFrameToken = NotificationCenter.default.addObserver(
+                forName: NSView.frameDidChangeNotification,
+                object: documentView,
+                queue: .main
+            ) { [weak self] _ in
+                self?.refresh()
+            }
+        }
+
+        private func removeObservers() {
+            if let boundsToken { NotificationCenter.default.removeObserver(boundsToken) }
+            if let scrollViewFrameToken { NotificationCenter.default.removeObserver(scrollViewFrameToken) }
+            if let documentFrameToken { NotificationCenter.default.removeObserver(documentFrameToken) }
+            boundsToken = nil
+            scrollViewFrameToken = nil
+            documentFrameToken = nil
+            observedDocumentView = nil
         }
     }
 }
@@ -192,41 +277,23 @@ private struct LegacyHorizontalCarouselContainer<Content: View>: View {
         ScrollView(.horizontal, showsIndicators: false) {
             content()
                 .background(
-                    GeometryReader { proxy in
-                        Color.clear.preference(
-                            key: CarouselContentFramePreferenceKey.self,
-                            value: proxy.frame(in: .named("horizontalCarousel"))
-                        )
-                    }
-                )
-                .background(
-                    LegacyScrollViewAccessor { scrollView in
-                        scrollProxy.scrollView = scrollView
-                    }
+                    LegacyScrollViewAccessor(
+                        onResolve: { scrollView in
+                            scrollProxy.scrollView = scrollView
+                        },
+                        onGeometryChange: { offsetX, contentWidth, containerWidth, height in
+                            geometry.offsetX = offsetX
+                            geometry.contentWidth = contentWidth
+                            geometry.containerWidth = containerWidth
+                            if height > 0, abs(contentHeight - height) > 0.5 {
+                                contentHeight = height
+                            }
+                            refreshArrowState()
+                        }
+                    )
                 )
         }
         .frame(height: contentHeight > 0 ? contentHeight : nil)
-        .background(
-            GeometryReader { outer in
-                Color.clear.preference(
-                    key: CarouselContainerWidthPreferenceKey.self,
-                    value: outer.size.width
-                )
-            }
-        )
-        .coordinateSpace(name: "horizontalCarousel")
-        .onPreferenceChange(CarouselContentFramePreferenceKey.self) { frame in
-            geometry.offsetX = max(0, -frame.minX)
-            geometry.contentWidth = frame.width
-            if frame.height > 0, abs(contentHeight - frame.height) > 0.5 {
-                contentHeight = frame.height
-            }
-            refreshArrowState()
-        }
-        .onPreferenceChange(CarouselContainerWidthPreferenceKey.self) { width in
-            geometry.containerWidth = width
-            refreshArrowState()
-        }
         .overlay(alignment: .leading) {
             if canScrollLeft {
                 CarouselArrowButton(systemName: "chevron.compact.left") {

@@ -63,7 +63,7 @@ struct LikedSongsView: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(.ultraThinMaterial)
+            .background(StickyHeaderBackground())
         }
         .task { await loadLikedSongs() }
     }

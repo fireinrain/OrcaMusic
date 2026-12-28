@@ -17,10 +17,6 @@ struct HistoryRowView: View {
 
     var body: some View {
         let isCurrent = player.currentSong?.id == song.id
-        let isLiked = player.isLiked(song.id)
-        let isDownloaded = DownloadManager.shared.downloadedSongIds.contains(song.id)
-        let isDownloading = DownloadManager.shared.isDownloading(song.id)
-        let showActions = isHovered || isLiked || isDownloaded || isDownloading
 
         let cols = SongTableLayout.columns(totalWidth: tableWidth > 0 ? tableWidth : 900, horizontalPadding: 28, trailingWidth: 250)
         HStack(spacing: 0) {
@@ -57,12 +53,12 @@ struct HistoryRowView: View {
 
                     SongQualityBadge(song: song)
 
-                    HStack(spacing: 6) {
-                        DownloadButton(song: song, iconSize: 11, hasContextMenu: false)
-                    }
-                    .opacity(showActions ? 1 : 0)
-                    .allowsHitTesting(showActions)
-                    .focusable(false)
+                    SongRowInlineActions(
+                        song: song,
+                        isHovered: isHovered,
+                        downloadIconSize: 11,
+                        spacing: 6
+                    )
                 }
             }
             .frame(width: cols.title, alignment: .leading)

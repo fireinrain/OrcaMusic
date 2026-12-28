@@ -33,7 +33,7 @@ struct Sidebar: View {
         VStack(spacing: 0) {
             // 自定义行：系统 List 选中色是系统强调色，改不了，选中背景直接用主题色
             ScrollView {
-                VStack(alignment: .leading, spacing: 2) {
+                LazyVStack(alignment: .leading, spacing: 2) {
                     ForEach(items) { item in
                         if let children = item.children {
                             sectionHeader(item.name.localized)

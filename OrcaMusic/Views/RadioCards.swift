@@ -5,6 +5,7 @@ import SwiftUI
 struct RadioBannerCard: View {
     let banner: APIDJBanner
     var onSelect: (() -> Void)?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHovering = false
     @State private var isLoading = false
 
@@ -57,13 +58,17 @@ struct RadioBannerCard: View {
                 }
                 .contentShape(RoundedRectangle(cornerRadius: 12))
                 .shadow(color: .black.opacity(isHovering ? 0.2 : 0.08), radius: isHovering ? 10 : 5, y: 3)
-                .scaleEffect(isHovering ? 1.02 : 1.0)
+                .scaleEffect(isHovering && !reduceMotion ? 1.02 : 1.0)
             }
         }
         .buttonStyle(.plain)
         .contentShape(Rectangle())
         .frame(width: 380)
-        .onHover { hovering in withAnimation(.easeInOut(duration: 0.15)) { isHovering = hovering } }
+        .onHover { hovering in
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.15)) {
+                isHovering = hovering
+            }
+        }
     }
 }
 

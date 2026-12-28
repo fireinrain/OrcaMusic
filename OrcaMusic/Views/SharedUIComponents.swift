@@ -97,6 +97,7 @@ struct SquareMediaCard<Footer: View>: View {
     @ViewBuilder let footer: () -> Footer
 
     @Environment(ThemeManager.self) private var themeManager
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHovering = false
     @FocusState private var isKeyboardFocused: Bool
     @State private var isPlayHovering = false
@@ -169,19 +170,21 @@ struct SquareMediaCard<Footer: View>: View {
                                     .offset(x: 1.5)
                             }
                         }
-                        .scaleEffect(isPlayHovering ? 1.08 : 1.0)
+                        .scaleEffect(reduceMotion ? 1.0 : (isPlayHovering ? 1.08 : 1.0))
                     }
                     .buttonStyle(.plain)
                     .onHover { isHovered in
                         if isPlayHovering != isHovered {
-                            withAnimation(.easeInOut(duration: 0.1)) { isPlayHovering = isHovered }
+                            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.1)) {
+                                isPlayHovering = isHovered
+                            }
                         }
                     }
                     .padding(10)
                     .transition(.opacity)
                 }
             }
-            .scaleEffect((isHovering || isFocused) ? 1.02 : 1.0)
+            .scaleEffect((isHovering || isFocused) && !reduceMotion ? 1.02 : 1.0)
             .onHover { hovering in
                 hoverDebounceTask?.cancel()
                 hoverDebounceTask = nil
@@ -191,10 +194,14 @@ struct SquareMediaCard<Footer: View>: View {
                     hoverDebounceTask = Task { @MainActor in
                         try? await Task.sleep(nanoseconds: delayNs)
                         guard !Task.isCancelled else { return }
-                        withAnimation(.easeInOut(duration: 0.15)) { isHovering = true }
+                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.15)) {
+                            isHovering = true
+                        }
                     }
                 } else if isHovering {
-                    withAnimation(.easeInOut(duration: 0.15)) { isHovering = false }
+                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.15)) {
+                        isHovering = false
+                    }
                 }
             }
             .onDisappear {
@@ -314,6 +321,43 @@ enum SongTableLayout {
         let artist = showArtist ? fixedArtistWidth : 0
         let album = showAlbum ? fixedAlbumWidth : 0
         return (max(0, flex - artist - album), artist, album)
+    }
+}
+
+/// 行内快捷操作（喜欢/下载）独立成叶子视图：
+/// 只有这一小块订阅喜欢与下载集合，避免任意一笔收藏/下载导致整个可见歌曲列表重算。
+struct SongRowInlineActions: View {
+    let song: APISong
+    var isHovered: Bool
+    var showInlineLike: Bool = false
+    var downloadIconSize: CGFloat = 11
+    var spacing: CGFloat = 8
+
+    @Environment(PlayerManager.self) private var player
+    @Environment(ThemeManager.self) private var themeManager
+
+    var body: some View {
+        let isLiked = player.isLiked(song.id)
+        let isDownloaded = DownloadManager.shared.downloadedSongIds.contains(song.id)
+        let isDownloading = DownloadManager.shared.isDownloading(song.id)
+        let showActions = isHovered || isLiked || isDownloaded || isDownloading
+
+        HStack(spacing: spacing) {
+            if showInlineLike {
+                Button {
+                    player.toggleLike(for: song)
+                } label: {
+                    Image(systemName: isLiked ? "heart.fill" : "heart")
+                        .font(.system(size: 13))
+                        .foregroundStyle(isLiked ? themeManager.accentColor : .secondary)
+                }
+                .buttonStyle(.plain)
+            }
+            DownloadButton(song: song, iconSize: downloadIconSize, hasContextMenu: false)
+        }
+        .opacity(showActions ? 1 : 0)
+        .allowsHitTesting(showActions)
+        .focusable(false)
     }
 }
 
