@@ -22,10 +22,15 @@ struct HomeHeroTilesView: View {
     var todayWeekday: String { SharedFormatters.todayWeekday }
 
     var body: some View {
-        HStack(spacing: 16) {
+        HStack(alignment: .top, spacing: 16) {
             personalFMTile
+                .frame(maxWidth: .infinity)
+                .frame(height: 164)
             dailyRecommendTile
+                .frame(maxWidth: .infinity)
+                .frame(height: 164)
         }
+        .frame(height: 164)
         .overlay(alignment: .top) {
             if showTrashToast {
                 Text(trashToastText)
@@ -168,6 +173,7 @@ struct HomeHeroTilesView: View {
                             .background(Color.white.opacity(0.08), in: Circle())
                     }
                     .buttonStyle(.plain)
+                    .focusable()
                     .help("不喜欢并从私人 FM 移除（不再推荐）".localized)
 
                     // 红心喜欢
@@ -182,6 +188,7 @@ struct HomeHeroTilesView: View {
                                 .background(Color.white.opacity(0.08), in: Circle())
                         }
                         .buttonStyle(.plain)
+                        .focusable()
                         .help((player.isLiked(song.id) ? "取消喜欢" : "喜欢这首歌").localized)
                     }
 
@@ -202,6 +209,7 @@ struct HomeHeroTilesView: View {
                             .background(Color.white.opacity(0.08), in: Circle())
                     }
                     .buttonStyle(.plain)
+                    .focusable()
                     .help("下一首".localized)
 
                     // 播放 / 暂停 主按键
@@ -220,12 +228,13 @@ struct HomeHeroTilesView: View {
                             .shadow(color: themeManager.accentColor.opacity(0.4), radius: 6, y: 2)
                     }
                     .buttonStyle(.plain)
+                    .focusable()
                     .help((player.isPersonalFM && player.isPlaying ? "暂停" : "播放私人 FM").localized)
                 }
             }
             .padding(14)
         }
-        .frame(height: 142)
+        .frame(height: 164)
         .onHover { isHovered in
             withAnimation(.easeInOut(duration: 0.18)) {
                 isHoveringFM = isHovered

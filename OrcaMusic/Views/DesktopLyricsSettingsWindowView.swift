@@ -4,6 +4,7 @@
 //
 
 import SwiftUI
+import AppKit
 
 struct DesktopLyricsSettingsWindowView: View {
     var manager: DesktopLyricsManager
@@ -58,25 +59,7 @@ struct DesktopLyricsSettingsWindowView: View {
                     .pickerStyle(.segmented)
                 }
 
-                // 2. 背景透明度 (全透明模式置灰提示)
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack {
-                        Text("背景透明度".localized)
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                        Text("\(Int(manager.backgroundOpacity * 100))%")
-                            .font(.system(size: 11).monospacedDigit())
-                            .foregroundStyle(manager.backgroundStyle == .transparent ? .tertiary : .secondary)
-                    }
-
-                    Slider(value: Bindable(manager).backgroundOpacity, in: 0.05...0.95)
-                        .tint(themeManager.accentColor)
-                        .disabled(manager.backgroundStyle == .transparent)
-                }
-                .opacity(manager.backgroundStyle == .transparent ? 0.4 : 1.0)
-
-                // 3. 窗口宽度微调
+                // 2. 窗口宽度微调
                 VStack(alignment: .leading, spacing: 4) {
                     HStack {
                         Text("窗口宽度".localized)
@@ -88,15 +71,15 @@ struct DesktopLyricsSettingsWindowView: View {
                             .foregroundStyle(.secondary)
                     }
 
-                    Slider(
+                    DesktopLyricsSlider(
                         value: Binding(
-                            get: { manager.windowWidth },
-                            set: { manager.setWidth($0) }
+                            get: { Double(manager.windowWidth) },
+                            set: { manager.setWidth(CGFloat($0)) }
                         ),
-                        in: 480...1300,
-                        step: 10
+                        range: 480...1300,
+                        step: 10,
+                        accent: themeManager.accentColor
                     )
-                    .tint(themeManager.accentColor)
                 }
 
                 // 4. 字号调节
@@ -163,7 +146,7 @@ struct DesktopLyricsSettingsWindowView: View {
             .padding(.top, 10)
             .padding(.bottom, 12)
         }
-        .frame(width: 320, height: 345)
+        .frame(width: 320, height: 285)
         .background(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .fill(.ultraThinMaterial)
@@ -173,5 +156,49 @@ struct DesktopLyricsSettingsWindowView: View {
                 )
         )
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+}
+
+// MARK: - 原生拖动条（SwiftUI Slider/手势在悬浮设置面板里圆点不跟随，改用 NSSlider）
+
+private struct DesktopLyricsSlider: NSViewRepresentable {
+    @Binding var value: Double
+    let range: ClosedRange<Double>
+    var step: Double = 0
+    let accent: Color
+    var isEnabled: Bool = true
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeNSView(context: Context) -> NSSlider {
+        let slider = NSSlider(value: value, minValue: range.lowerBound, maxValue: range.upperBound, target: context.coordinator, action: #selector(Coordinator.changed(_:)))
+        slider.isContinuous = true
+        slider.controlSize = .small
+        return slider
+    }
+
+    func updateNSView(_ slider: NSSlider, context: Context) {
+        context.coordinator.parent = self
+        slider.minValue = range.lowerBound
+        slider.maxValue = range.upperBound
+        if abs(slider.doubleValue - value) > 0.0001 {
+            slider.doubleValue = value
+        }
+        slider.isEnabled = isEnabled
+        slider.trackFillColor = NSColor(accent)
+    }
+
+    final class Coordinator: NSObject {
+        var parent: DesktopLyricsSlider
+        init(_ parent: DesktopLyricsSlider) { self.parent = parent }
+
+        @MainActor @objc func changed(_ sender: NSSlider) {
+            var newValue = sender.doubleValue
+            if parent.step > 0 {
+                newValue = (newValue / parent.step).rounded() * parent.step
+                sender.doubleValue = newValue
+            }
+            parent.value = min(parent.range.upperBound, max(parent.range.lowerBound, newValue))
+        }
     }
 }

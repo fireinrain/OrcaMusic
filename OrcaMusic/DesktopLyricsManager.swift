@@ -11,23 +11,21 @@ import SwiftUI
 enum DesktopLyricsBackgroundStyle: String, CaseIterable, Identifiable, Codable {
     case frosted = "frosted"
     case transparent = "transparent"
-    case dark = "dark"
-    case light = "light"
 
     var id: String { rawValue }
 
     var displayName: String {
         switch self {
         case .frosted:     return "磨砂".localized
-        case .dark:        return "深黑".localized
-        case .light:       return "浅白".localized
         case .transparent: return "全透".localized
         }
     }
 }
 
 final class DesktopLyricsPanel: NSPanel {
-    override var canBecomeKey: Bool { false }
+    // 设置面板需要能成为 key window，否则里面的 Slider 拖不动
+    var allowsKeyWindow = false
+    override var canBecomeKey: Bool { allowsKeyWindow }
     override var canBecomeMain: Bool { false }
     override func updateConstraintsIfNeeded() {}
 
@@ -109,13 +107,7 @@ final class DesktopLyricsManager {
         didSet {
             guard isInitialized else { return }
             UserDefaults.standard.set(backgroundStyle.rawValue, forKey: "desktop_lyrics_bg_style")
-        }
-    }
-
-    var backgroundOpacity: Double = 0.35 {
-        didSet {
-            guard isInitialized else { return }
-            UserDefaults.standard.set(backgroundOpacity, forKey: "desktop_lyrics_bg_opacity")
+            updatePanelLockState()
         }
     }
 
@@ -163,11 +155,6 @@ final class DesktopLyricsManager {
             self.backgroundStyle = style
         }
 
-        let savedOpacity = defaults.double(forKey: "desktop_lyrics_bg_opacity")
-        if savedOpacity > 0 || defaults.object(forKey: "desktop_lyrics_bg_opacity") != nil {
-            self.backgroundOpacity = max(0.0, min(1.0, savedOpacity))
-        }
-
         let savedW = defaults.double(forKey: "desktop_lyrics_width")
         if savedW >= 450 && savedW <= 1400 { self.windowWidth = CGFloat(savedW) }
 
@@ -191,6 +178,9 @@ final class DesktopLyricsManager {
         styleMask: NSWindow.StyleMask,
         level: NSWindow.Level,
         hasShadow: Bool,
+        movableByBackground: Bool = true,
+        allowsKeyWindow: Bool = false,
+        cornerRadius: CGFloat = 0,
         rootView: Content
     ) -> DesktopLyricsPanel {
         let newPanel = DesktopLyricsPanel(contentRect: rect, styleMask: styleMask, backing: .buffered, defer: false)
@@ -199,12 +189,19 @@ final class DesktopLyricsManager {
         newPanel.backgroundColor = .clear
         newPanel.hasShadow = hasShadow
         newPanel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        newPanel.isMovableByWindowBackground = true
+        newPanel.isMovableByWindowBackground = movableByBackground
+        newPanel.allowsKeyWindow = allowsKeyWindow
 
         let hostingView = DesktopLyricsHostingView(rootView: rootView)
         hostingView.frame = NSRect(origin: .zero, size: rect.size)
         hostingView.autoresizingMask = [.width, .height]
         hostingView.sizingOptions = []
+        if cornerRadius > 0 {
+            hostingView.wantsLayer = true
+            hostingView.layer?.cornerRadius = cornerRadius
+            hostingView.layer?.cornerCurve = .continuous
+            hostingView.layer?.masksToBounds = true
+        }
         newPanel.contentView = hostingView
         return newPanel
     }
@@ -233,11 +230,11 @@ final class DesktopLyricsManager {
             styleMask: [.borderless, .resizable, .nonactivatingPanel],
             level: .floating,
             hasShadow: false,
+            cornerRadius: 18,
             rootView: rootView
         )
         newPanel.minSize = NSSize(width: 450, height: 70)
         newPanel.maxSize = NSSize(width: 1400, height: 200)
-        newPanel.ignoresMouseEvents = isLocked
 
         moveObserverToken = NotificationCenter.default.addObserver(
             forName: NSWindow.didMoveNotification,
@@ -248,6 +245,7 @@ final class DesktopLyricsManager {
         }
 
         self.panel = newPanel
+        updatePanelLockState()
         if isShowing { newPanel.orderFront(nil) }
     }
 

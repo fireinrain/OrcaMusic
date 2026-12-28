@@ -230,7 +230,7 @@ struct WindowToolbarAccessor: NSViewRepresentable {
         // 必须严格小于 .required (1000) 且高于详情栏默认优先级 (.defaultLow = 250)，
         // 否则在已激活的 NSSplitView 约束上折叠/展开或修改优先级会触发 NSLayoutConstraint priority:1000 异常。
         sidebarItem.holdingPriority = sidebarHoldingPriority
-        sidebarItem.canCollapse = true
+        sidebarItem.canCollapse = false
         sidebarItem.canCollapseFromWindowResize = false
     }
 

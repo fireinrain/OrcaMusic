@@ -19,9 +19,9 @@ extension DownloadManager {
     @MainActor
     func openFilePickerToImport() {
         let panel = NSOpenPanel()
-        panel.title = "选择本地音频文件或文件夹"
-        panel.message = "支持导入 MP3、FLAC、M4A、WAV、AAC、AIFF、ALAC、OGG 等音频格式"
-        panel.prompt = "导入"
+        panel.title = "选择本地音频文件或文件夹".localized
+        panel.message = "支持导入 MP3、FLAC、M4A、WAV、AAC、AIFF、ALAC、OGG 等音频格式".localized
+        panel.prompt = "导入".localized
         panel.allowsMultipleSelection = true
         panel.canChooseFiles = true
         panel.canChooseDirectories = true
@@ -54,7 +54,7 @@ extension DownloadManager {
             Self.collectAudioFiles(from: urls)
         }.value
         guard !audioFiles.isEmpty else {
-            importStatusMessage = "未发现支持的音频文件"
+            importStatusMessage = "未发现支持的音频文件".localized
             Task {
                 try? await Task.sleep(nanoseconds: 2_500_000_000)
                 self.importStatusMessage = nil
@@ -75,7 +75,7 @@ extension DownloadManager {
 
         let dirURL = downloadsDirectory
         for (index, fileURL) in audioFiles.enumerated() {
-            importStatusMessage = "正在导入 (\(index + 1)/\(audioFiles.count)): \(fileURL.lastPathComponent)"
+            importStatusMessage = "正在导入 (%d/%d)：%@".localized(with: index + 1, audioFiles.count, fileURL.lastPathComponent)
             let metadata = await extractMetadata(from: fileURL)
             let result = await Self.processSingleAudioImportOffMain(
                 fileURL: fileURL,
@@ -223,15 +223,15 @@ extension DownloadManager {
 
     private func finalizeImportStatus(importedCount: Int, skippedCount: Int) {
         if importedCount > 0 {
-            var message = "成功导入 \(importedCount) 首本地歌曲"
+            var message = "成功导入 %d 首本地歌曲".localized(with: importedCount)
             if skippedCount > 0 {
-                message += "（跳过 \(skippedCount) 首已存在）"
+                message += "（跳过 %d 首已存在）".localized(with: skippedCount)
             }
             importStatusMessage = message
         } else if skippedCount > 0 {
-            importStatusMessage = "所选歌曲均已导入（跳过 \(skippedCount) 首）"
+            importStatusMessage = "所选歌曲均已导入（跳过 %d 首）".localized(with: skippedCount)
         } else {
-            importStatusMessage = "未成功导入歌曲"
+            importStatusMessage = "未成功导入歌曲".localized
         }
 
         Task {

@@ -59,8 +59,8 @@ struct RadioView: View {
                 } else {
                     // MARK: - 1. 焦点电台横幅 (Apple Music 顶部精选大卡片)
                     if !banners.isEmpty {
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 20) {
+                        HorizontalCarouselContainer {
+                            HStack(alignment: .top, spacing: 20) {
                                 ForEach(banners) { banner in
                                     RadioBannerCard(banner: banner) {
                                         playBannerProgram(banner)
@@ -75,8 +75,8 @@ struct RadioView: View {
                     if !recommendedRadios.isEmpty {
                         VStack(alignment: .leading, spacing: 14) {
                             sectionHeader("热门电台推荐".localized)
-                            ScrollView(.horizontal, showsIndicators: false) {
-                                HStack(spacing: 18) {
+                            HorizontalCarouselContainer(arrowVerticalOffset: -22) {
+                                HStack(alignment: .top, spacing: 18) {
                                     ForEach(recommendedRadios) { radio in
                                         RadioStationCard(radio: radio) {
                                             selection = "radio_\(radio.id)"

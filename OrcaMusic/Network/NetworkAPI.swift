@@ -6,6 +6,7 @@
 //
 
 import Foundation
+import AVFoundation
 import os
 @preconcurrency import NeteaseCloudMusicAPI
 
@@ -128,27 +129,49 @@ extension NetworkManager {
             }
         }
 
+        // 期望时长用于识别换源返回的试听片段
+        var expectedDuration: Double = 0
+        if let detail = try? await songDetail(ids: [id]).first {
+            expectedDuration = Double(detail.durationMs) / 1000.0
+        }
+        let validator: @Sendable (UnblockResult) async -> Bool = { result in
+            guard Self.isPlayableRemoteURL(result.url) else { return false }
+            return await Self.isFullLength(urlString: result.url, expectedDuration: expectedDuration)
+        }
+
         let targetQuality = Self.unblockQualityString(for: qualityLevel)
-        if let result = await manager.match(
+        if let result = await manager.matchVerified(
             id: id,
             title: resolvedTitle,
             artist: resolvedArtist,
-            quality: targetQuality
-        ), Self.isPlayableRemoteURL(result.url) {
+            quality: targetQuality,
+            validator: validator
+        ) {
             return result
         }
 
         if targetQuality != "320",
-           let fallbackResult = await manager.match(
+           let fallbackResult = await manager.matchVerified(
                id: id,
                title: resolvedTitle,
                artist: resolvedArtist,
-               quality: "320"
-           ), Self.isPlayableRemoteURL(fallbackResult.url) {
+               quality: "320",
+               validator: validator
+           ) {
             return fallbackResult
         }
 
         return nil
+    }
+
+
+    /// 换源链接时长校验：明显短于歌曲时长判定为试听片段；读不到时长则放行
+    nonisolated static func isFullLength(urlString: String, expectedDuration: Double) async -> Bool {
+        guard expectedDuration > 60, let url = URL(string: urlString) else { return true }
+        let asset = AVURLAsset(url: url)
+        let duration = try? await asset.load(.duration)
+        guard let seconds = duration?.seconds, seconds.isFinite, seconds > 0 else { return true }
+        return seconds >= expectedDuration * 0.8
     }
 
     nonisolated static func unblockQualityString(for quality: SoundQualityType) -> String {

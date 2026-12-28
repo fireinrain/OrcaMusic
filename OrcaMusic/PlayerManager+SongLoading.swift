@@ -40,13 +40,20 @@ extension PlayerManager {
             title: title,
             artist: artist
         )
-        if (urlStr == nil || urlStr?.isEmpty == true), quality != "standard" {
+        if (urlStr == nil || urlStr?.isEmpty == true || audioSpec.isTrial), quality != "standard" {
+            let trialUrl = urlStr
+            let trialSpec = audioSpec
             (urlStr, audioSpec) = try await NetworkManager.shared.songURLWithSpec(
                 id: songId,
                 level: "standard",
                 title: title,
                 artist: artist
             )
+            // standard 也没拿到完整版时，保留原来的试听链接兜底
+            if (urlStr == nil || urlStr?.isEmpty == true), let trialUrl, !trialUrl.isEmpty {
+                urlStr = trialUrl
+                audioSpec = trialSpec
+            }
         }
         guard let finalUrl = urlStr, !finalUrl.isEmpty, let url = URL(string: finalUrl) else {
             return nil

@@ -1,0 +1,71 @@
+name: Sync Multi-Platform Release Assets
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Target GitHub Release tag (e.g. v0.4.7)'
+        required: true
+        type: string
+      android_run_id:
+        description: 'Android CI Build run ID (optional)'
+        required: false
+        type: string
+      flutter_run_id:
+        description: 'Flutter Windows & Linux CI run ID (optional)'
+        required: false
+        type: string
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  sync:
+    name: Download CI Artifacts & Update Release
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download & Upload Assets to Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          ANDROID_RUN_ID: ${{ inputs.android_run_id }}
+          FLUTTER_RUN_ID: ${{ inputs.flutter_run_id }}
+        run: |
+          set -euo pipefail
+          mkdir -p staging
+          FILES=()
+
+          if [ -n "$ANDROID_RUN_ID" ]; then
+            mkdir -p dl-android
+            gh run download "$ANDROID_RUN_ID" -R "$GITHUB_REPOSITORY" -n OrcaMusic-android-apk -D dl-android
+            TARGET_APK="staging/OrcaMusic-android-${RELEASE_TAG}.apk"
+            cp dl-android/OrcaMusic-android.apk "$TARGET_APK"
+            FILES+=("$TARGET_APK")
+          fi
+
+          if [ -n "$FLUTTER_RUN_ID" ]; then
+            mkdir -p dl-flutter
+            gh run download "$FLUTTER_RUN_ID" -R "$GITHUB_REPOSITORY" \
+              -n orcamusic-flutter-windows-x64 \
+              -n orcamusic-flutter-linux-x64 \
+              -D dl-flutter
+            while IFS= read -r -d '' f; do
+              cp "$f" staging/
+              FILES+=("staging/$(basename "$f")")
+            done < <(find dl-flutter -type f \( \
+              -name 'orcamusic-flutter-windows-x64-setup.exe' -o \
+              -name 'orcamusic-flutter-windows-x64.zip' -o \
+              -name 'orcamusic-flutter-linux-amd64.deb' -o \
+              -name 'orcamusic-flutter-linux-x64.tar.gz' \
+            \) -print0)
+          fi
+
+          if [ "${#FILES[@]}" -eq 0 ]; then
+            echo "No artifacts specified to upload."
+            exit 1
+          fi
+
+          ls -lh staging/
+          gh release upload "$RELEASE_TAG" "${FILES[@]}" -R "$GITHUB_REPOSITORY" --clobber

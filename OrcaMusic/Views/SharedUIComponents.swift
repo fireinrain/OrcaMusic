@@ -19,19 +19,27 @@ enum SharedFormatters {
         return f
     }()
 
-    private static let weekdayFormatter: DateFormatter = {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "zh_CN")
-        f.dateFormat = "EEEE"
-        return f
-    }()
-
     static var todayDayNumber: String { dayNumberFormatter.string(from: Date()) }
-    static var todayWeekday: String { weekdayFormatter.string(from: Date()) }
+    static var todayWeekday: String {
+        let f = DateFormatter()
+        f.locale = LanguageManager.shared.currentLocale
+        f.dateFormat = "EEEE"
+        return f.string(from: Date())
+    }
 
-    nonisolated static func playCount(_ count: Int) -> String {
-        if count >= 100_000_000 { return String(format: "%.1f亿", Double(count) / 100_000_000) }
-        if count >= 10_000 { return String(format: "%.1f万", Double(count) / 10_000) }
+    private static var cachedPlayCountLanguage: AppLanguage?
+    private static var cachedBillionFormat: String = "%.1f亿"
+    private static var cachedTenThousandFormat: String = "%.1f万"
+
+    static func playCount(_ count: Int) -> String {
+        let lang = LanguageManager.shared.currentLanguage
+        if cachedPlayCountLanguage != lang {
+            cachedPlayCountLanguage = lang
+            cachedBillionFormat = LanguageManager.shared.localized("%.1f亿")
+            cachedTenThousandFormat = LanguageManager.shared.localized("%.1f万")
+        }
+        if count >= 100_000_000 { return String(format: cachedBillionFormat, Double(count) / 100_000_000) }
+        if count >= 10_000 { return String(format: cachedTenThousandFormat, Double(count) / 10_000) }
         return "\(count)"
     }
 }
@@ -83,13 +91,14 @@ struct SquareMediaCard<Footer: View>: View {
     var fixedWidth: CGFloat? = 170
     var playCountBadge: Int?
     var isFocused: Bool = false
-    var hoverDelayMs: UInt64 = 45
+    var hoverDelayMs: UInt64 = 150
     var onSelect: (() -> Void)?
     var onPlay: (() async -> Void)?
     @ViewBuilder let footer: () -> Footer
 
     @Environment(ThemeManager.self) private var themeManager
     @State private var isHovering = false
+    @FocusState private var isKeyboardFocused: Bool
     @State private var isPlayHovering = false
     @State private var isLoadingPlay = false
     @State private var hoverDebounceTask: Task<Void, Never>?
@@ -110,13 +119,16 @@ struct SquareMediaCard<Footer: View>: View {
                     )
                     .frame(width: fixedWidth, height: fixedWidth)
                     .overlay {
-                        if isFocused {
+                        if isFocused || isKeyboardFocused {
                             RoundedRectangle(cornerRadius: 10)
                                 .stroke(themeManager.accentColor, lineWidth: 2.5)
                         }
                     }
                 }
                 .buttonStyle(.plain)
+                .focusable()
+                .focused($isKeyboardFocused)
+                .focusEffectDisabled()
                 .overlay(alignment: .bottomLeading) {
                     if let count = playCountBadge {
                         HStack(spacing: 3) {
@@ -169,14 +181,6 @@ struct SquareMediaCard<Footer: View>: View {
                     .transition(.opacity)
                 }
             }
-            // 未悬停且未聚焦时使用 radius: 0 + .clear，彻底消除滚动期间 25+ 卡片的常驻离屏高斯模糊阴影
-            .shadow(
-                color: isFocused
-                    ? themeManager.accentColor.opacity(0.4)
-                    : (isHovering ? .black.opacity(0.18) : .clear),
-                radius: isFocused ? 10 : (isHovering ? 6 : 0),
-                y: isFocused ? 2 : (isHovering ? 3 : 0)
-            )
             .scaleEffect((isHovering || isFocused) ? 1.02 : 1.0)
             .onHover { hovering in
                 hoverDebounceTask?.cancel()
@@ -206,6 +210,8 @@ struct SquareMediaCard<Footer: View>: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             .buttonStyle(.plain)
+            // 整张卡只留封面一个 Tab 停靠点，文字区只响应鼠标
+            .focusable(false)
         }
         .frame(width: fixedWidth)
     }
@@ -289,8 +295,97 @@ struct DetailBackButton: View {
         }
         .padding(.horizontal, 6)
         .buttonStyle(.plain)
-        .keyboardShortcut("[", modifiers: [.command])
+        // ⌘[ 由 ContentView 的隐藏按钮统一处理，避免重复定义
         .help("返回 (⌘[)".localized)
+    }
+}
+
+/// 歌曲表单列宽：标题/艺人/专辑按比例分剩余宽度，窗口越宽三列一起长，不再全堆给标题
+enum SongTableLayout {
+    static let likeWidth: CGFloat = 70
+    static func columns(totalWidth: CGFloat, horizontalPadding: CGFloat, trailingWidth: CGFloat,
+                        showArtist: Bool = true, showAlbum: Bool = true,
+                        fixedArtistWidth: CGFloat = 160, fixedAlbumWidth: CGFloat = 160)
+        -> (title: CGFloat, artist: CGFloat, album: CGFloat) {
+        let flex = max(0, totalWidth - horizontalPadding * 2 - 36 - trailingWidth)
+        if showArtist && showAlbum {
+            return (flex * 0.38, flex * 0.26, flex * 0.36)
+        }
+        let artist = showArtist ? fixedArtistWidth : 0
+        let album = showAlbum ? fixedAlbumWidth : 0
+        return (max(0, flex - artist - album), artist, album)
+    }
+}
+
+struct SongLikeCell: View {
+    let song: APISong
+    @Environment(PlayerManager.self) private var player
+    @Environment(ThemeManager.self) private var themeManager
+    var body: some View {
+        let isLiked = player.isLiked(song.id)
+        Button {
+            player.toggleLike(for: song)
+        } label: {
+            Image(systemName: isLiked ? "heart.fill" : "heart")
+                .font(.system(size: 13))
+                .foregroundStyle(isLiked ? themeManager.accentColor : .secondary)
+                .frame(width: 28, height: 28)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .frame(width: SongTableLayout.likeWidth, alignment: .leading)
+    }
+}
+
+/// 歌名后面的音质小标签，和播放栏徽标同色系：Hi-Res 金、无损白、320K 灰
+struct SongQualityBadge: View {
+    let label: String?
+    init(song: APISong) { label = song.qualityLabel }
+    init(label: String?) { self.label = label }
+    var body: some View {
+        if let label {
+            Text(label.localized)
+                .font(.system(size: 9, weight: .heavy, design: .rounded))
+                .foregroundStyle(label == "Hi-Res" ? Color(red: 1.0, green: 0.88, blue: 0.52)
+                                 : (label == "无损" ? Color.primary.opacity(0.85) : .secondary))
+                .padding(.horizontal, 5)
+                .padding(.vertical, 1.5)
+                .background(
+                    Capsule().fill(label == "Hi-Res" ? Color.orange.opacity(0.18) : Color.primary.opacity(0.07))
+                )
+                .overlay(
+                    Capsule().stroke(label == "Hi-Res" ? Color.orange.opacity(0.55) : Color.primary.opacity(0.14), lineWidth: 0.7)
+                )
+                .fixedSize()
+        }
+    }
+}
+
+private struct SongTableWidthKey: EnvironmentKey {
+    static let defaultValue: CGFloat = 0
+}
+
+extension EnvironmentValues {
+    var songTableWidth: CGFloat {
+        get { self[SongTableWidthKey.self] }
+        set { self[SongTableWidthKey.self] = newValue }
+    }
+}
+
+extension View {
+    /// 量出列表实际宽度给顶部固定表头和行复用，避免每行各自嵌套 GeometryReader 导致滚动重排
+    func measureTableWidth(_ width: Binding<CGFloat>) -> some View {
+        onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width.wrappedValue = $0 }
+            .environment(\.songTableWidth, width.wrappedValue)
+    }
+
+    /// 表头宽度跟随列表实测宽，但不超过当前可用宽，窗口缩小时不会撑爆详情区
+    func tableHeaderFrame(measuredWidth: CGFloat, height: CGFloat = 22) -> some View {
+        GeometryReader { geo in
+            self.frame(width: measuredWidth > 0 ? min(geo.size.width, measuredWidth) : geo.size.width,
+                       alignment: .leading)
+        }
+        .frame(height: height)
     }
 }
 
@@ -303,25 +398,28 @@ struct SongTableHeader: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 0) {
-                Text("#").frame(width: 36, alignment: .center)
-                Text("标题".localized).frame(maxWidth: .infinity, alignment: .leading)
-                if showArtist {
-                    Text("艺人".localized).frame(width: artistWidth, alignment: .leading)
+            GeometryReader { geo in
+                let cols = SongTableLayout.columns(totalWidth: geo.size.width, horizontalPadding: 0,
+                                                   trailingWidth: 130, showArtist: showArtist, showAlbum: showAlbum,
+                                                   fixedArtistWidth: artistWidth, fixedAlbumWidth: albumWidth)
+                HStack(spacing: 0) {
+                    Text("#").frame(width: 36, alignment: .center)
+                    Text("标题".localized).frame(width: cols.title, alignment: .leading)
+                    if showArtist {
+                        Text("艺人".localized).frame(width: cols.artist, alignment: .leading)
+                    }
+                    if showAlbum {
+                        Text("专辑".localized).frame(width: cols.album, alignment: .leading)
+                    }
+                    Text("喜欢".localized).frame(width: SongTableLayout.likeWidth, alignment: .leading)
+                    Image(systemName: "clock").frame(width: 60, alignment: .trailing)
                 }
-                if showAlbum {
-                    Text("专辑".localized).frame(width: albumWidth, alignment: .leading)
-                }
-                Image(systemName: "clock").frame(width: 60, alignment: .trailing)
             }
+            .frame(height: 16)
             .font(.system(size: 11, weight: .medium))
             .foregroundStyle(.secondary)
             .padding(.horizontal, horizontalPadding)
             .padding(.bottom, 6)
-
-            Divider()
-                .padding(.horizontal, horizontalPadding)
-                .opacity(0.4)
         }
     }
 }

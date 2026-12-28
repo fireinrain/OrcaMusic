@@ -75,6 +75,7 @@ extension HomeHeroTilesView {
                         )
                     }
                     .buttonStyle(.plain)
+                    .focusable()
                 }
                 .padding(20)
 
@@ -118,8 +119,8 @@ extension HomeHeroTilesView {
                     lineWidth: 1
                 )
         }
-        .frame(maxWidth: .infinity)
-        .frame(height: 140)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .frame(height: 164)
         .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         .onHover { hovering in
             withAnimation(.easeInOut(duration: 0.18)) {

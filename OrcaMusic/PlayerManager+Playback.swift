@@ -139,32 +139,6 @@ extension PlayerManager {
 
         guard !playlist.isEmpty else { return }
 
-        if isInfiniteRoamingEnabled && currentIndex >= playlist.count - 1 && !isShuffled && repeatMode != .one {
-            let seedSong = currentSong ?? playlist.last!
-            let queueIds = Set(playlist.map(\.id))
-            let playlistId = currentPlaylistId
-            nextStepTask?.cancel()
-            nextStepTask = Task { @MainActor [weak self] in
-                guard let self else { return }
-                let roaming = await NetworkManager.shared.fetchInfiniteRoamingSongs(
-                    seedSong: seedSong,
-                    playlistId: playlistId,
-                    excludeSongIds: queueIds
-                )
-                guard !Task.isCancelled, self.currentSong?.id == seedSong.id else { return }
-                if self.appendUniqueSongs(roaming) > 0 {
-                    self.currentIndex += 1
-                    if self.playlist.indices.contains(self.currentIndex) {
-                        self.play(self.playlist[self.currentIndex])
-                        return
-                    }
-                }
-                self.currentIndex = 0
-                self.play(self.playlist[0])
-            }
-            return
-        }
-
         if isShuffled {
             let targetIdx: Int
             if playlist.count == 1 {

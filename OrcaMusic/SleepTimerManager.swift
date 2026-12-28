@@ -93,7 +93,7 @@ final class SleepTimerManager {
             let scheduled = Timer(timeInterval: 1.0, repeats: true) { [weak self] _ in
                 MainActor.assumeIsolated { self?.tick(expectedGeneration: generation) }
             }
-            scheduled.tolerance = 0.15
+            scheduled.tolerance = 0.3
             self.timer = scheduled
             RunLoop.main.add(scheduled, forMode: .common)
         }

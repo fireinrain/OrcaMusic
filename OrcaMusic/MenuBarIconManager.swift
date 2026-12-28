@@ -192,7 +192,7 @@ final class MenuBarIconManager: NSObject {
         guard animationTimer == nil, isAnimationEnabled, isDisplayAwake else { return }
         AudioSpectrumManager.shared.tapBuffer.setEnabled(true)
 
-        let timer = Timer(timeInterval: 0.033, repeats: true) { [weak self] _ in
+        let timer = Timer(timeInterval: 0.066, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.handleAnimationFrame() }
         }
         timer.tolerance = 0.008

@@ -56,6 +56,7 @@ struct SearchView: View {
     @State private var isSearching = false
     @State private var searchTask: Task<Void, Never>?
     @State private var historyManager = SearchHistoryManager.shared
+    @FocusState private var isSearchFocused: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -72,7 +73,13 @@ struct SearchView: View {
                 TextField("搜索歌曲、艺人、专辑".localized, text: $searchText)
                     .textFieldStyle(.plain)
                     .font(.system(size: 14))
+                    .focused($isSearchFocused)
                     .onSubmit { performSearch() }
+                    .onAppear {
+                        DispatchQueue.main.async {
+                            isSearchFocused = true
+                        }
+                    }
                 if isSearching {
                     ProgressView().controlSize(.small)
                 }

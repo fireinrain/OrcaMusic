@@ -26,6 +26,10 @@ extension PlayerManager {
     /// 异步拉取封面（支持任务取消、CDN 动态尺寸、磁盘二级缓存复用，彻底去除无用的 GPU 高斯模糊）
     func fetchArtwork(for song: APISong, sessionId: UUID) {
         artworkTask?.cancel()
+        // 切歌先清旧封面，加载期间不显示上一首的图
+        if currentSessionId == sessionId {
+            currentArtwork = nil
+        }
 
         let localCoverURL = DownloadManager.shared.localCoverURL(for: song.id)
         let remoteCoverStr = song.coverUrl
@@ -105,7 +109,7 @@ extension PlayerManager {
         }
 
         let isLyricsActive = isLyricsTimingActive
-        let targetTimescale: Int32 = isLyricsActive ? 30 : 4
+        let targetTimescale: Int32 = isLyricsActive ? 15 : 4
         currentTimeObserverTimescale = targetTimescale
         var tickCounter = 0
 
@@ -133,7 +137,7 @@ extension PlayerManager {
                 }
 
                 // 4Hz 进度条状态更新
-                if !isLyricsActive || (tickCounter % 7 == 0) {
+                if !isLyricsActive || (tickCounter % 4 == 0) {
                     let currentProgress = self.duration > 0 ? currentSeconds / self.duration : 0
                     if abs(self.sliderProgress - currentProgress) > 0.0005 {
                         self.sliderProgress = currentProgress
@@ -141,10 +145,8 @@ extension PlayerManager {
                 }
 
                 if !self.lyrics.isEmpty {
-                    let offsetSec = LyricsStyleManager.shared.lyricOffsetMs / 1000.0
-                    let effectiveT = max(0, currentSeconds - offsetSec)
                     let newIdx = LyricsService.shared.findLyricIndex(
-                        at: effectiveT,
+                        at: currentSeconds,
                         in: self.lyrics,
                         currentIndex: self.currentLyricIndex
                     )
@@ -220,7 +222,7 @@ extension PlayerManager {
                 case .all:
                     self.next()
                 case .off:
-                    if self.currentIndex < self.playlist.count - 1 || self.isPersonalFM || self.isInfiniteRoamingEnabled {
+                    if self.currentIndex < self.playlist.count - 1 || self.isPersonalFM {
                         self.next()
                     } else {
                         self.isPlaying = false

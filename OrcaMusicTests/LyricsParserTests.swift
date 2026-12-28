@@ -87,6 +87,30 @@ final class LyricsParserTests: XCTestCase {
         XCTAssertEqual(LyricsService.shared.findLyricIndex(at: 12.0, in: lines, currentIndex: 1), 2)
     }
 
+    func testLineLevelLyricHighlightsWholeLineWithoutFakeSweep() {
+        // 行级歌词（无逐字数据）：到行首即整行高亮，行内任意时刻都不出现中间进度
+        let line = LyricLine(time: 5.0, text: "行级歌词", duration: 4.0)
+        XCTAssertFalse(line.isWordSynced)
+        XCTAssertEqual(line.progress(at: 4.9), 0.0, accuracy: 0.001)
+        XCTAssertEqual(line.progress(at: 5.0), 1.0, accuracy: 0.001)
+        XCTAssertEqual(line.progress(at: 6.0), 1.0, accuracy: 0.001)
+        XCTAssertEqual(line.progress(at: 8.9), 1.0, accuracy: 0.001)
+    }
+
+    @MainActor
+    func testWordSyncedLyricStillSweeps() {
+        // 真逐字（yrc）歌词：行内仍是逐字扫的中间进度
+        let yrcContent = "[1000,3000](1000,500)你(1500,500)好(2000,2000)世界"
+        let lines = LyricsService.shared.parseYRC(yrc: yrcContent, translation: nil)
+        XCTAssertEqual(lines.count, 1)
+        let line = lines[0]
+        XCTAssertTrue(line.isWordSynced)
+        let mid = line.progress(at: 1.25)
+        XCTAssertGreaterThan(mid, 0.0)
+        XCTAssertLessThan(mid, 1.0)
+        XCTAssertEqual(line.progress(at: 4.0), 1.0, accuracy: 0.001)
+    }
+
     @MainActor
     func testLrcOffsetParsing() {
         let lrcContent = """

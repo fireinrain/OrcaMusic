@@ -16,6 +16,8 @@ struct HomeView: View {
     @State var banners: [APIBanner] = HomeDataCache.store.cached?.banners ?? []
     @State var playlists: [APIPlaylist] = HomeDataCache.store.cached?.playlists ?? []
     @State var newSongs: [APISong] = HomeDataCache.store.cached?.newSongs ?? []
+    @State var artists: [APIArtistDetail] = HomeDataCache.store.cached?.artists ?? []
+    @State var albums: [APIAlbumDetail] = HomeDataCache.store.cached?.albums ?? []
     @State var isLoading = HomeDataCache.store.cached == nil
     @State private var errorMsg: String?
 
@@ -51,8 +53,8 @@ struct HomeView: View {
                         // MARK: - 焦点推荐 Banners (Apple Music 顶部大卡片)
                         if !banners.isEmpty {
                             ScrollViewReader { bannerProxy in
-                                ScrollView(.horizontal, showsIndicators: false) {
-                                    HStack(spacing: 20) {
+                                HorizontalCarouselContainer {
+                                    HStack(alignment: .top, spacing: 20) {
                                         ForEach(banners.indexed(), id: \.index) { item in
                                             let idx = item.index
                                             let banner = item.element
@@ -64,13 +66,9 @@ struct HomeView: View {
                                                 handleBannerClick(banner)
                                             }
                                             .id("banner_\(idx)")
-                                            .focusable()
-                                            .focused($focusedId, equals: "banner_\(idx)")
-                                            .focusEffectDisabled()
                                         }
                                     }
                                     .padding(.horizontal, 28)
-                                    .scrollTargetLayout()
                                 }
                                 .onChange(of: focusedId) { _, newId in
                                     guard let newId, newId.hasPrefix("banner_") else { return }
@@ -89,10 +87,12 @@ struct HomeView: View {
                         // MARK: - 推荐歌单
                         if !playlists.isEmpty {
                             VStack(alignment: .leading, spacing: 14) {
-                                sectionHeader("推荐歌单".localized)
+                                sectionHeader("推荐歌单".localized) {
+                                    selection = "playlistSquare"
+                                }
                                 ScrollViewReader { playlistProxy in
-                                    ScrollView(.horizontal, showsIndicators: false) {
-                                        HStack(spacing: 18) {
+                                    HorizontalCarouselContainer(arrowVerticalOffset: -22) {
+                                        HStack(alignment: .top, spacing: 18) {
                                             ForEach(playlists.indexed(), id: \.index) { item in
                                                 let idx = item.index
                                                 let playlist = item.element
@@ -104,13 +104,9 @@ struct HomeView: View {
                                                     selection = "playlist_\(playlist.id)"
                                                 }
                                                 .id("playlist_\(idx)")
-                                                .focusable()
-                                                .focused($focusedId, equals: "playlist_\(idx)")
-                                                .focusEffectDisabled()
-                                            }
+                                                }
                                         }
                                         .padding(.horizontal, 28)
-                                        .scrollTargetLayout()
                                     }
                                     .onChange(of: focusedId) { _, newId in
                                         guard let newId, newId.hasPrefix("playlist_") else { return }
@@ -148,21 +144,81 @@ struct HomeView: View {
                                         }
                                         .buttonStyle(.plain)
                                         .id("song_\(idx)")
-                                        .focused($focusedId, equals: "song_\(idx)")
-                                        .focusEffectDisabled()
                                     }
                                 }
                                 .padding(.horizontal, 28)
                             }
                             .id("section_newSongs")
                         }
+
+                        // MARK: - 热门歌手 (圆形头像横排)
+                        if !artists.isEmpty {
+                            VStack(alignment: .leading, spacing: 14) {
+                                sectionHeader("热门歌手".localized) {
+                                    BrowseDataCache.sessionTab = .artists
+                                    selection = "chart"
+                                }
+                                HorizontalCarouselContainer(arrowVerticalOffset: -12) {
+                                    HStack(alignment: .top, spacing: 18) {
+                                        ForEach(artists) { artist in
+                                            Button {
+                                                selection = "artist_\(artist.id)"
+                                            } label: {
+                                                VStack(spacing: 8) {
+                                                    CachedAsyncCoverView(
+                                                        urlString: artist.avatarUrl,
+                                                        placeholderIcon: "person.fill",
+                                                        targetSize: 110,
+                                                        cornerRadius: 55,
+                                                        cancelOnDisappear: true,
+                                                        fixedSize: true
+                                                    )
+                                                    Text(artist.name)
+                                                        .font(.system(size: 13, weight: .medium))
+                                                        .foregroundStyle(.primary)
+                                                        .lineLimit(1)
+                                                }
+                                                .frame(width: 120)
+                                                .contentShape(Rectangle())
+                                            }
+                                            .buttonStyle(.plain)
+                                        }
+                                    }
+                                    .padding(.horizontal, 28)
+                                }
+                            }
+                            .id("section_artists")
+                        }
+
+                        // MARK: - 新碟上架
+                        if !albums.isEmpty {
+                            VStack(alignment: .leading, spacing: 14) {
+                                sectionHeader("新碟上架".localized) {
+                                    BrowseDataCache.sessionTab = .albums
+                                    selection = "chart"
+                                }
+                                HorizontalCarouselContainer(arrowVerticalOffset: -22) {
+                                    HStack(alignment: .top, spacing: 18) {
+                                        ForEach(albums) { album in
+                                            AlbumGridCard(
+                                                album: album,
+                                                onSelect: { selection = "album_\(album.id)" },
+                                                onPlay: { await playAlbum(album) }
+                                            )
+                                            .equatable()
+                                        }
+                                    }
+                                    .padding(.horizontal, 28)
+                                }
+                            }
+                            .id("section_albums")
+                        }
                     }
 
                     Spacer(minLength: 90)
                 }
             }
-            .focusable()
-            .focusEffectDisabled()
+            // 整个滚动区不做 Tab 停靠点，否则焦点框会消失在看不见的地方
             .onChange(of: focusedId) { _, newId in
                 guard let newId else { return }
                 withAnimation(.easeInOut(duration: 0.28)) {
@@ -190,10 +246,26 @@ struct HomeView: View {
     }
 
 
-    private func sectionHeader(_ title: String) -> some View {
-        Text(title)
-            .font(.system(size: 22, weight: .bold))
-            .padding(.horizontal, 28)
+    private func sectionHeader(_ title: String, onMore: (() -> Void)? = nil) -> some View {
+        HStack(alignment: .bottom) {
+            Text(title)
+                .font(.system(size: 22, weight: .bold))
+            Spacer()
+            if let onMore {
+                Button(action: onMore) {
+                    HStack(spacing: 2) {
+                        Text("查看更多".localized)
+                            .font(.system(size: 13, weight: .medium))
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 11, weight: .semibold))
+                    }
+                    .foregroundStyle(themeManager.accentColor)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 28)
     }
 
     private func errorView(_ msg: String) -> some View {
@@ -208,12 +280,25 @@ struct HomeView: View {
         }
     }
 
+    private func playAlbum(_ album: APIAlbumDetail) async {
+        do {
+            let detail = try await NetworkManager.shared.albumDetail(id: album.id)
+            if let songs = detail.songs, !songs.isEmpty {
+                player.playAll(songs)
+            }
+        } catch {
+            AppLogger.ui.error("加载专辑失败: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
     private func loadData() async {
         if let cached = HomeDataCache.store.cached, HomeDataCache.store.isFresh {
             if banners.isEmpty {
                 banners = cached.banners
                 playlists = cached.playlists
                 newSongs = cached.newSongs
+                artists = cached.artists
+                albums = cached.albums
             }
             isLoading = false
             return
@@ -225,12 +310,20 @@ struct HomeView: View {
             async let bannersTask = NetworkManager.shared.banner()
             async let playlistsTask = NetworkManager.shared.personalizedPlaylists(limit: 10)
             async let newSongsTask = NetworkManager.shared.personalizedNewSongs()
-            let (fetchedBanners, fetchedPL, fetchedNS) = try await (bannersTask, playlistsTask, newSongsTask)
+            async let artistsTask = NetworkManager.shared.topArtists(limit: 20)
+            async let albumsTask = NetworkManager.shared.newAlbums(limit: 20)
+            let (fetchedBanners, fetchedPL, fetchedNS, fetchedArtists, fetchedAlbums) =
+                try await (bannersTask, playlistsTask, newSongsTask, artistsTask, albumsTask)
             let songs = fetchedNS.compactMap(\.asAPISong)
             banners = fetchedBanners
             playlists = fetchedPL
             newSongs = songs
-            HomeDataCache.store.save(.init(banners: fetchedBanners, playlists: fetchedPL, newSongs: songs))
+            artists = fetchedArtists
+            albums = fetchedAlbums
+            HomeDataCache.store.save(.init(
+                banners: fetchedBanners, playlists: fetchedPL, newSongs: songs,
+                artists: fetchedArtists, albums: fetchedAlbums
+            ))
         } catch {
             if banners.isEmpty {
                 errorMsg = "无法连接到 API 服务\n请确认 127.0.0.1:3000 已启动".localized

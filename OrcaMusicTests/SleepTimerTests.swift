@@ -52,8 +52,8 @@ final class SleepTimerTests: XCTestCase {
 
         XCTAssertTrue(mgr.isActive)
         XCTAssertEqual(mgr.activeOption, .endOfSong)
-        XCTAssertEqual(mgr.remainingFormatted, "播完即停")
-        XCTAssertEqual(mgr.shortBadgeText, "1曲")
+        XCTAssertEqual(mgr.remainingFormatted, "播完即停".localized)
+        XCTAssertEqual(mgr.shortBadgeText, "1曲".localized)
 
         mgr.handleSongEnded()
 

@@ -116,7 +116,7 @@ struct LyricsLeftArtSection: View {
                 .frame(width: coverSize, alignment: .leading)
                 .padding(.top, 4)
 
-                // 2.5 发烧级音质与 Hi-Res 专属徽标 及 心动模式
+                // 2.5 发烧级音质与 Hi-Res 专属徽标
                 HStack(spacing: 8) {
                     AudioQualityBadgeView(compact: false)
 
@@ -130,30 +130,6 @@ struct LyricsLeftArtSection: View {
                     }
 
                     Spacer()
-
-                    Button {
-                        withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) {
-                            player.toggleInfiniteRoaming()
-                        }
-                    } label: {
-                        HStack(spacing: 4) {
-                            HeartbeatModeIcon(isActive: player.isInfiniteRoamingEnabled, size: 12)
-                            Text("心动模式".localized)
-                                .font(.system(size: 11, weight: .medium))
-                        }
-                        .foregroundStyle(
-                            player.isInfiniteRoamingEnabled ? themeManager.accentColor : .white.opacity(0.65)
-                        )
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(.ultraThinMaterial, in: Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .help(
-                        player.isInfiniteRoamingEnabled
-                            ? "心动模式 / 无限漫游已开启 (播完后自动接入相似歌曲流)".localized
-                            : "开启心动模式 / 相似歌曲无限漫游".localized
-                    )
                 }
                 .frame(width: coverSize, alignment: .leading)
                 .padding(.top, 2)

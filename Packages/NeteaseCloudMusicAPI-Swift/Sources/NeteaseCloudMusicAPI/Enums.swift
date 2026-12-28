@@ -118,6 +118,8 @@ public enum ArtistArea: String, Codable, CaseIterable, Sendable {
 /// 对应 TypeScript 中的 ArtistType
 /// 注意：rawValue 为字符串类型，匹配 API 参数值
 public enum ArtistType: String, Codable, CaseIterable, Sendable {
+    /// 全部
+    case all = "-1"
     /// 男歌手
     case male = "1"
     /// 女歌手

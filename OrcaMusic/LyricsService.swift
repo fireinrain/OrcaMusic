@@ -262,10 +262,9 @@ final class LyricsService: Sendable {
 
         guard !transDict.isEmpty else { return }
         // 优先精确匹配 0，再按 ±0.1s、±0.2s、±0.3s 容差探测，避免 4x 字典查询
-        let probeOffsets = [0, -1, 1, -2, 2, -3, 3]
         for lineIndex in 0..<lines.count {
             let key = Int(lines[lineIndex].time * 10)
-            for offset in probeOffsets {
+            for offset in Self.translationProbeOffsets {
                 if let translatedText = transDict[key + offset] {
                     lines[lineIndex].translation = translatedText
                     break
@@ -343,17 +342,18 @@ final class LyricsService: Sendable {
         return index > start ? value : nil
     }
 
+    private static let offsetPrefixBytes: [UInt8] = [0x6F, 0x66, 0x66, 0x73, 0x65, 0x74, 0x3A] // "offset:"
+    private static let translationProbeOffsets: [Int] = [0, -1, 1, -2, 2, -3, 3]
+
     /// 解析 `[offset:±123]`（大小写不敏感）
     private static func parseOffsetTag(_ bytes: UnsafeBufferPointer<UInt8>, start: Int, end: Int) -> Double? {
         // 最短 "[offset:0]" = 10 字节
         guard end - start >= 10, bytes[start] == 0x5B else { return nil }
         // 检查 "offset:" (不区分大小写)
-        let target: (UInt8, UInt8, UInt8, UInt8, UInt8, UInt8, UInt8) = (0x6F, 0x66, 0x66, 0x73, 0x65, 0x74, 0x3A)
-        let checks = [target.0, target.1, target.2, target.3, target.4, target.5, target.6]
         for k in 0..<7 {
             var b = bytes[start + 1 + k]
             if b >= 0x41 && b <= 0x5A { b += 32 }
-            if b != checks[k] { return nil }
+            if b != offsetPrefixBytes[k] { return nil }
         }
         var p = start + 8
         while p < end && (bytes[p] == 0x20 || bytes[p] == 0x09) { p += 1 }

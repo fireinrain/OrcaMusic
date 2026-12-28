@@ -138,23 +138,6 @@ struct PlayerBar: View {
                 AudioQualityBadgeView(compact: true)
 
                 Button {
-                    withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) {
-                        player.toggleInfiniteRoaming()
-                    }
-                } label: {
-                    HeartbeatModeIcon(isActive: player.isInfiniteRoamingEnabled, size: 15)
-                        .foregroundStyle(player.isInfiniteRoamingEnabled ? themeManager.accentColor : .secondary)
-                        .frame(width: 20, height: 20)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help(
-                    player.isInfiniteRoamingEnabled
-                        ? "心动模式 / 无限漫游已开启 (播完后自动根据当前风格接入相似歌曲)".localized
-                        : "开启心动模式 / 相似歌曲无限漫游".localized
-                )
-
-                Button {
                     player.toggleLike(for: song)
                 } label: {
                     Image(systemName: player.isLiked(song.id) ? "heart.fill" : "heart")
@@ -281,7 +264,6 @@ private extension View {
             self
                 .overlay(Capsule().stroke(.white.opacity(0.15), lineWidth: 1))
                 .shadow(color: .black.opacity(0.2), radius: 16, y: 6)
-                .focusEffectDisabled()
                 .glassEffect(.clear, in: Capsule())
             #else
             self
@@ -295,7 +277,6 @@ private extension View {
                 .background(.ultraThinMaterial, in: Capsule())
                 .overlay(Capsule().stroke(.white.opacity(0.15), lineWidth: 1))
                 .shadow(color: .black.opacity(0.2), radius: 16, y: 6)
-                .focusEffectDisabled()
         }
     }
 }

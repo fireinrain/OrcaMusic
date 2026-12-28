@@ -124,7 +124,10 @@ final class UpdateManager {
         errorMessage = nil
 
         do {
-            let apiURL = URL(string: "https://api.github.com/repos/\(repoOwner)/\(repoName)/releases/latest")!
+            guard let apiURL = URL(string: "https://api.github.com/repos/\(repoOwner)/\(repoName)/releases/latest") else {
+                isChecking = false
+                return
+            }
             var request = URLRequest(url: apiURL)
             request.setValue("application/vnd.github.v3+json", forHTTPHeaderField: "Accept")
             request.setValue("OrcaMusic/\(currentVersion)", forHTTPHeaderField: "User-Agent")

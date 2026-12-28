@@ -21,7 +21,7 @@ struct OfficialPlaylistCard: View, Equatable {
             targetSize: 200,
             fixedWidth: nil,
             playCountBadge: playlist.playCount,
-            hoverDelayMs: 120,
+            hoverDelayMs: 150,
             onSelect: onSelect,
             onPlay: onPlay.map { action in { action() } }
         ) {

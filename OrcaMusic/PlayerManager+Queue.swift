@@ -10,6 +10,36 @@ import AVFoundation
 import os
 import NeteaseCloudMusicAPI
 
+/// 未登录红心的本地存储（整首歌存下来，喜欢页离线也能显示/播放）
+enum LocalLikedSongsStore {
+    static let storageKey = "local_liked_songs"
+
+    private static var fileURL: URL {
+        AppPaths.appSupportFile("local_liked_songs.json")
+    }
+
+    static func load(from defaults: UserDefaults) -> [APISong] {
+        // 优先从 Application Support JSON 文件读取（与历史记录/本地歌单一致，不受 cfprefsd 异步刷新影响）
+        if !AppPaths.isRunningTests,
+           let data = try? Data(contentsOf: fileURL),
+           let songs = try? JSONDecoder().decode([APISong].self, from: data) {
+            return songs
+        }
+        guard let data = defaults.data(forKey: storageKey),
+              let songs = try? JSONDecoder().decode([APISong].self, from: data) else { return [] }
+        return songs
+    }
+
+    static func save(_ songs: [APISong], to defaults: UserDefaults) {
+        guard let data = try? JSONEncoder().encode(songs) else { return }
+        if !AppPaths.isRunningTests {
+            try? data.write(to: fileURL, options: .atomic)
+        } else {
+            defaults.set(data, forKey: storageKey)
+        }
+    }
+}
+
 extension PlayerManager {
 
     // MARK: - Likes
@@ -20,6 +50,21 @@ extension PlayerManager {
 
     func toggleLike(for song: APISong) {
         let wasLiked = isLiked(song.id)
+
+        // 未登录真实账号（游客 cookie 不算）：先存本地，登录后由 loadLikedSongs 同步
+        guard isAccountLoggedIn else {
+            if wasLiked {
+                likedSongIds.remove(song.id)
+                localLikedSongs.removeAll { $0.id == song.id }
+            } else {
+                likedSongIds.insert(song.id)
+                localLikedSongs.removeAll { $0.id == song.id }
+                localLikedSongs.insert(song, at: 0)
+            }
+            LocalLikedSongsStore.save(localLikedSongs, to: userDefaults)
+            return
+        }
+
         if wasLiked { likedSongIds.remove(song.id) } else { likedSongIds.insert(song.id) }
 
         Task { @MainActor [weak self] in
@@ -29,17 +74,75 @@ extension PlayerManager {
             } catch {
                 AppLogger.playback.error("点赞操作失败 (songId=\(song.id)): \(error.localizedDescription, privacy: .public)")
             }
-            guard !succeeded, let self else { return }
-            if wasLiked { self.likedSongIds.insert(song.id) } else { self.likedSongIds.remove(song.id) }
+            guard let self else { return }
+            if succeeded {
+                // 云端已生效，本地待同步里就不用再留了
+                if self.localLikedSongs.contains(where: { $0.id == song.id }) {
+                    self.localLikedSongs.removeAll { $0.id == song.id }
+                    LocalLikedSongsStore.save(self.localLikedSongs, to: self.userDefaults)
+                }
+            } else if wasLiked {
+                self.likedSongIds.insert(song.id)
+            } else {
+                // 云端没成功就落本地待同步，红心不丢
+                self.likedSongIds.insert(song.id)
+                self.localLikedSongs.removeAll { $0.id == song.id }
+                self.localLikedSongs.insert(song, at: 0)
+                LocalLikedSongsStore.save(self.localLikedSongs, to: self.userDefaults)
+            }
         }
     }
 
     func loadLikedSongs(uid: Int) async {
+        isAccountLoggedIn = true
         do {
-            likedSongIds = Set(try await NetworkManager.shared.likeList(uid: uid))
+            var cloudIds = Set(try await NetworkManager.shared.likeList(uid: uid))
+            // 把未登录时本地点的红心同步上去，但保留本地副本，退出登录后依然可见不丢失
+            let pending = localLikedSongs.filter { !cloudIds.contains($0.id) }
+            for song in pending {
+                if let ok = try? await NetworkManager.shared.likeSong(id: song.id, like: true), ok {
+                    cloudIds.insert(song.id)
+                }
+            }
+            likedSongIds = cloudIds.union(localLikedSongs.map(\.id))
         } catch {
             AppLogger.playback.error("加载喜欢列表失败: \(error.localizedDescription, privacy: .public)")
         }
+    }
+
+    /// 将已拉取到的云端「我喜欢的音乐」完整列表缓存到本地，退出登录后依然保留不归零
+    func cacheSyncedLikedSongs(_ songs: [APISong]) {
+        guard !songs.isEmpty else { return }
+        var seen = Set<Int>()
+        let deduped = songs.filter { seen.insert($0.id).inserted }
+        localLikedSongs = deduped
+        LocalLikedSongsStore.save(deduped, to: userDefaults)
+        likedSongIds = likedSongIds.union(seen)
+    }
+
+    /// 本地存的旧歌没有音质字段，拉一次详情补上并存回，歌名后的音质标签才显示
+    func backfillLocalLikedQuality() async {
+        let missing = localLikedSongs.filter { $0.qualityLabel == nil }
+        guard !missing.isEmpty,
+              let details = try? await NetworkManager.shared.songDetail(ids: missing.map(\.id)) else { return }
+        let byId = Dictionary(details.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var changed = false
+        localLikedSongs = localLikedSongs.map { song in
+            guard song.qualityLabel == nil, let detail = byId[song.id], detail.qualityLabel != nil else { return song }
+            changed = true
+            var updated = song
+            updated.hiResTier = detail.hiResTier
+            updated.losslessTier = detail.losslessTier
+            updated.highTier = detail.highTier
+            return updated
+        }
+        if changed { LocalLikedSongsStore.save(localLikedSongs, to: userDefaults) }
+    }
+
+    /// 退出登录后红心状态回到本地待同步的那批
+    func restoreLocalLikedIds() {
+        isAccountLoggedIn = false
+        likedSongIds = Set(localLikedSongs.map(\.id))
     }
 
     // MARK: - Queue Management
@@ -130,15 +233,7 @@ extension PlayerManager {
         updateNowPlaying()
     }
 
-    // MARK: - Infinite Roaming & Personal FM
-
-    func toggleInfiniteRoaming() {
-        isInfiniteRoamingEnabled.toggle()
-        userDefaults.set(isInfiniteRoamingEnabled, forKey: "isInfiniteRoamingEnabled")
-        if isInfiniteRoamingEnabled && !isPersonalFM {
-            checkAndPrefetchInfiniteRoaming()
-        }
-    }
+    // MARK: - Personal FM
 
     func startPersonalFM() {
         isPersonalFM = true
@@ -189,26 +284,4 @@ extension PlayerManager {
         }
     }
 
-    func checkAndPrefetchInfiniteRoaming() {
-        guard isInfiniteRoamingEnabled, !isPersonalFM, !isFetchingRoamingSongs,
-              Date().timeIntervalSince(lastRoamingFetchTime) >= 15,
-              let current = currentSong,
-              playlist.count - (currentIndex + 1) <= 1 else { return }
-
-        lastRoamingFetchTime = Date()
-        isFetchingRoamingSongs = true
-        let queueIds = Set(playlist.map(\.id))
-        let playlistId = currentPlaylistId
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            defer { self.isFetchingRoamingSongs = false }
-            let roamingSongs = await NetworkManager.shared.fetchInfiniteRoamingSongs(
-                seedSong: current,
-                playlistId: playlistId,
-                excludeSongIds: queueIds
-            )
-            guard self.isInfiniteRoamingEnabled, !self.isPersonalFM else { return }
-            self.appendUniqueSongs(roamingSongs)
-        }
-    }
 }

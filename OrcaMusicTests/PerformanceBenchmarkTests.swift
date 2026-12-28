@@ -242,8 +242,7 @@ final class PerformanceBenchmarkTests: XCTestCase {
                 auraView.update(
                     palette: i % 2 == 0 ? paletteA : paletteB,
                     songId: i,
-                    isPlaying: true,
-                    isFluidMotionEnabled: true
+                    isPlaying: true
                 )
             }
         }

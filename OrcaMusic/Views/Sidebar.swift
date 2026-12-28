@@ -6,6 +6,7 @@
 //
 
 import SwiftUI
+import AppKit
 import os
 
 struct Sidebar: View {
@@ -18,6 +19,8 @@ struct Sidebar: View {
     @State private var userPlaylists: [APIPlaylist] = []  // 用户创建的歌单
     @State private var subscribedPlaylists: [APIPlaylist] = []  // 收藏的歌单
     private var customPlaylistManager = CustomPlaylistManager.shared
+    @State private var historyManager = HistoryManager.shared
+    @State private var downloadManager = DownloadManager.shared
     @State private var showCreatePlaylistSheet = false
     @State private var newPlaylistName = ""
     @State private var newPlaylistDesc = ""
@@ -28,66 +31,27 @@ struct Sidebar: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            List(selection: $selection) {
-                ForEach(items) { item in
-                    if let children = item.children {
-                        Section(item.name.localized) {
+            // 自定义行：系统 List 选中色是系统强调色，改不了，选中背景直接用主题色
+            ScrollView {
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(items) { item in
+                        if let children = item.children {
+                            sectionHeader(item.name.localized)
                             ForEach(children) { child in
-                                Label {
-                                    Text(child.name.localized)
-                                } icon: {
-                                    Image(systemName: child.systemImage ?? "circle")
-                                        .foregroundStyle(themeManager.accentColor)
-                                }
-                                .tag(child.id)
+                                sidebarRow(id: child.id, title: child.name.localized,
+                                           systemImage: child.systemImage, count: libraryCount(for: child.id))
                             }
+                        } else {
+                            sidebarRow(id: item.id, title: item.name.localized,
+                                       systemImage: item.systemImage, count: nil)
                         }
-                    } else {
-                        Label {
-                            Text(item.name.localized)
-                        } icon: {
-                            Image(systemName: item.systemImage ?? "circle")
-                                .foregroundStyle(themeManager.accentColor)
-                        }
-                        .tag(item.id)
                     }
-                }
 
-                // MARK: - 自建歌单
-                Section {
-                    ForEach(customPlaylistManager.playlists) { playlist in
-                        Label {
-                            Text(playlist.name)
-                                .lineLimit(1)
-                        } icon: {
-                            if let cover = playlist.coverUrl, !cover.isEmpty {
-                                CachedAsyncCoverView(
-                                    urlString: cover,
-                                    placeholderIcon: "music.note.list",
-                                    targetSize: 20,
-                                    cornerRadius: 3
-                                )
-                            } else {
-                                Image(systemName: "music.note.list")
-                                    .foregroundStyle(themeManager.accentColor)
-                                    .frame(width: 20, height: 20)
-                            }
-                        }
-                        .tag("playlist_custom_\(playlist.id)")
-                        .contextMenu {
-                            Button(role: .destructive) {
-                                if selection == "playlist_custom_\(playlist.id)" {
-                                    selection = "home"
-                                }
-                                customPlaylistManager.deletePlaylist(id: playlist.id)
-                            } label: {
-                                Label("删除歌单".localized, systemImage: "trash")
-                            }
-                        }
-                    }
-                } header: {
+                    // MARK: - 自建歌单
                     HStack {
-                        Text("自建歌单".localized)
+                        Text("本地歌单".localized)
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(.secondary)
                         Spacer()
                         Button {
                             newPlaylistName = ""
@@ -99,14 +63,34 @@ struct Sidebar: View {
                                 .foregroundStyle(.secondary)
                         }
                         .buttonStyle(.plain)
-                        .help("新建歌单".localized)
+                        .help("新建本地歌单".localized)
                     }
-                }
+                    .padding(.horizontal, 8)
+                    .padding(.top, 14)
+                    .padding(.bottom, 4)
 
-                playlistSection(title: "创建的歌单".localized, playlists: userPlaylists)
-                playlistSection(title: "收藏的歌单".localized, playlists: subscribedPlaylists)
+                    ForEach(customPlaylistManager.playlists) { playlist in
+                        sidebarRow(id: "playlist_custom_\(playlist.id)", title: playlist.name,
+                                   systemImage: "music.note.list", count: nil, coverUrl: playlist.coverUrl)
+                            .contextMenu {
+                                Button(role: .destructive) {
+                                    if selection == "playlist_custom_\(playlist.id)" {
+                                        selection = "home"
+                                    }
+                                    customPlaylistManager.deletePlaylist(id: playlist.id)
+                                } label: {
+                                    Label("删除歌单".localized, systemImage: "trash")
+                                }
+                            }
+                    }
+
+                    playlistSection(title: "网络歌单".localized, playlists: userPlaylists)
+                    playlistSection(title: "网络收藏歌单".localized, playlists: subscribedPlaylists)
+                }
+                .padding(.horizontal, 8)
+                .padding(.top, 36)
+                .padding(.bottom, 8)
             }
-            .listStyle(.sidebar)
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 userFooter
             }
@@ -174,23 +158,72 @@ struct Sidebar: View {
         }
     }
 
+    private func libraryCount(for id: String) -> Int? {
+        switch id {
+        case "history": return historyManager.historyItems.count
+        case "liked": return player.likedSongIds.count
+        case "downloaded": return downloadManager.downloadedSongs.count
+        default: return nil
+        }
+    }
+
+    private func sectionHeader(_ title: String) -> some View {
+        Text(title)
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 8)
+            .padding(.top, 14)
+            .padding(.bottom, 4)
+    }
+
+    private func sidebarRow(id: String, title: String, systemImage: String?, count: Int?, coverUrl: String? = nil) -> some View {
+        let isSelected = selection == id
+        return Button {
+            selection = id
+        } label: {
+            HStack(spacing: 8) {
+                if let coverUrl, !coverUrl.isEmpty {
+                    CachedAsyncCoverView(
+                        urlString: coverUrl,
+                        placeholderIcon: "music.note.list",
+                        targetSize: 20,
+                        cornerRadius: 3
+                    )
+                    .frame(width: 20, height: 20)
+                } else {
+                    Image(systemName: systemImage ?? "circle")
+                        .foregroundStyle(isSelected ? Color.white : themeManager.accentColor)
+                        .frame(width: 20)
+                }
+                Text(title)
+                    .lineLimit(1)
+                    .foregroundStyle(isSelected ? Color.white : Color.primary)
+                Spacer()
+                if let count {
+                    Text("\(count)")
+                        .font(.system(size: 11))
+                        .monospacedDigit()
+                        .foregroundStyle(isSelected ? Color.white.opacity(0.85) : Color.secondary)
+                }
+            }
+            .padding(.horizontal, 8)
+            .frame(height: 32)
+            .background(
+                RoundedRectangle(cornerRadius: 6)
+                    .fill(isSelected ? themeManager.accentColor : Color.clear)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
     @ViewBuilder
     private func playlistSection(title: String, playlists: [APIPlaylist]) -> some View {
         if !playlists.isEmpty {
-            Section(title) {
-                ForEach(playlists) { playlist in
-                    Label {
-                        Text(playlist.name).lineLimit(1)
-                    } icon: {
-                        CachedAsyncCoverView(
-                            urlString: playlist.displayCover,
-                            placeholderIcon: "music.note.list",
-                            targetSize: 20,
-                            cornerRadius: 3
-                        )
-                    }
-                    .tag("playlist_\(playlist.id)")
-                }
+            sectionHeader(title)
+            ForEach(playlists) { playlist in
+                sidebarRow(id: "playlist_\(playlist.id)", title: playlist.name,
+                           systemImage: "music.note.list", count: nil, coverUrl: playlist.displayCover)
             }
         }
     }
@@ -216,7 +249,7 @@ struct Sidebar: View {
         .padding(.horizontal, 10)
         .padding(.top, 6)
         .padding(.bottom, 10)
-        .background(.regularMaterial)
+        .background(.ultraThinMaterial)
     }
 
     @ViewBuilder
@@ -256,7 +289,7 @@ struct Sidebar: View {
                     userProfile = nil
                     userPlaylists = []
                     subscribedPlaylists = []
-                    player.likedSongIds = []
+                    player.restoreLocalLikedIds()
                 } label: {
                     Image(systemName: "rectangle.portrait.and.arrow.right")
                         .font(.system(size: 11))
@@ -337,8 +370,10 @@ struct Sidebar: View {
         guard let uid else { return }
         do {
             let all = try await NetworkManager.shared.userPlaylists(uid: uid, limit: 50)
-            // 区分自己创建的和收藏的
-            userPlaylists = all.filter { $0.userId == uid }
+            // 区分自己创建的和收藏的，并过滤掉网易云自带的「喜欢的音乐」（已与上方资料库入口重复）
+            userPlaylists = all.filter {
+                $0.userId == uid && !$0.name.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix("喜欢的音乐")
+            }
             subscribedPlaylists = all.filter { $0.userId != uid }
         } catch {
             AppLogger.ui.error("加载用户歌单失败: \(error.localizedDescription, privacy: .public)")
@@ -378,4 +413,17 @@ private struct AudioSourceSettingsFooterButton: View {
         .onHover { isHovered = $0 }
         .help("音源与试听设置 (⌘,)".localized)
     }
+}
+
+
+/// Apple Music 式侧边栏模糊：withinWindow 混合，模糊同窗内穿到侧边栏底下的卡片
+struct SidebarVisualEffect: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.material = .sidebar
+        view.blendingMode = .withinWindow
+        view.state = .active
+        return view
+    }
+    func updateNSView(_ nsView: NSVisualEffectView, context: Context) {}
 }

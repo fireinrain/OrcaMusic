@@ -94,8 +94,6 @@ struct PlaylistSquareView: View {
             }
             .padding(.horizontal, 28)
             .padding(.top, 14)
-//            .padding(.bottom, 6)
-//            .background(Color(nsColor: .windowBackgroundColor))
             .background(.ultraThinMaterial)
         }
         .task(id: selectedCategory) {

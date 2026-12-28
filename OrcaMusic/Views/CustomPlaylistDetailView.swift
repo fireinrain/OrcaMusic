@@ -19,6 +19,7 @@ struct CustomPlaylistDetailView: View {
     @State private var newName = ""
     @State private var newDesc = ""
     @State private var showDeleteConfirm = false
+    @State private var tableWidth: CGFloat = 0
 
     init(playlistId: String, onBack: (() -> Void)? = nil, onDelete: (() -> Void)? = nil) {
         self.playlistId = playlistId
@@ -53,6 +54,7 @@ struct CustomPlaylistDetailView: View {
                             )
                         }
                     }
+                    .measureTableWidth($tableWidth)
                     .padding(.bottom, 120)
                 }
             } else {
@@ -68,14 +70,13 @@ struct CustomPlaylistDetailView: View {
                     }
                     if let currentPlaylist = playlist {
                         headerSection(currentPlaylist)
-                            .padding(.top, 12)
                             .padding(.leading, onBack == nil ? 24 : 0)
                             .padding(.trailing, 24)
                     }
                 }
-
                 if let currentPlaylist = playlist, !currentPlaylist.songs.isEmpty {
                     SongTableHeader()
+                        .tableHeaderFrame(measuredWidth: tableWidth)
                 }
             }
             .background(.ultraThinMaterial)

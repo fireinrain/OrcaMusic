@@ -80,7 +80,7 @@ struct RadioStationCard: View {
             placeholderIcon: "dot.radiowaves.left.and.right",
             targetSize: 170,
             fixedWidth: 170,
-            hoverDelayMs: 45,
+            hoverDelayMs: 150,
             onSelect: onSelect,
             onPlay: onQuickPlay.map { action in { action() } }
         ) {

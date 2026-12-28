@@ -6,8 +6,6 @@ import AppKit
 struct FMVinylRecordView: View {
     let song: APISong
     @Environment(PlayerManager.self) private var player
-    @State private var coverImage: NSImage?
-    @State private var loadTask: Task<Void, Never>?
     @State private var isHovering = false
 
     var body: some View {
@@ -29,7 +27,7 @@ struct FMVinylRecordView: View {
 
                 // 旋转黑胶盘面 (全屏歌词遮挡时自动停转，零后台 GPU 合成)
                 VinylDiscRepresentable(
-                    image: coverImage,
+                    image: player.currentArtwork,
                     isPlaying: player.isPlaying && !player.isShowingLyrics,
                     size: 260
                 )
@@ -72,16 +70,8 @@ struct FMVinylRecordView: View {
             }
         }
         .help("点击封面查看歌词".localized)
-        .onAppear {
-            loadCover()
-        }
-        .onChange(of: song.id) { _, _ in
-            loadCover()
-        }
         .onDisappear {
             resetCursor()
-            loadTask?.cancel()
-            loadTask = nil
         }
     }
 
@@ -92,27 +82,6 @@ struct FMVinylRecordView: View {
         }
     }
 
-    private func loadCover() {
-        loadTask?.cancel()
-        let songId = song.id
-        let coverUrl = song.coverUrl
-        loadTask = Task { @MainActor in
-            if let local = DownloadManager.shared.localCoverURL(for: songId) {
-                let img = await Task.detached(priority: .userInitiated) { () -> NSImage? in
-                    guard let cgThumb = downsample(url: local, maxPixelSize: 280) else { return nil }
-                    return NSImage(cgImage: cgThumb, size: CGSize(width: 140, height: 140))
-                }.value
-                guard !Task.isCancelled, let finalImage = img else { return }
-                self.coverImage = finalImage
-                return
-            }
-            if let remote = coverUrl, !remote.isEmpty {
-                let img = await ImagePipelineManager.shared.loadImage(for: remote, targetSize: 140)
-                guard !Task.isCancelled, let finalImage = img else { return }
-                self.coverImage = finalImage
-            }
-        }
-    }
 }
 
 // MARK: - VinylDiscRepresentable (AppKit CoreAnimation 硬件加速层，0% CPU 损耗)

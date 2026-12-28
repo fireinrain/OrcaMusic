@@ -64,7 +64,7 @@ final class SidebarToggleTests: XCTestCase {
         XCTAssertEqual(sidebarItem.holdingPriority, WindowToolbarAccessor.sidebarHoldingPriority)
         XCTAssertLessThan(sidebarItem.holdingPriority.rawValue, NSLayoutConstraint.Priority.required.rawValue)
         XCTAssertGreaterThan(sidebarItem.holdingPriority.rawValue, NSLayoutConstraint.Priority.defaultLow.rawValue)
-        XCTAssertTrue(sidebarItem.canCollapse)
+        XCTAssertFalse(sidebarItem.canCollapse)
         XCTAssertFalse(sidebarItem.canCollapseFromWindowResize)
 
         sidebarItem.isCollapsed = true

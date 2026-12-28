@@ -22,6 +22,8 @@ struct DownloadedSong: Codable, Identifiable, Hashable, Sendable {
     var fileSize: Int64
     let downloadedAt: Date
     var isLocalImport: Bool? = false
+    var artistId: Int? = nil
+    var albumId: Int? = nil
 
     var isLocal: Bool {
         isLocalImport == true || id < 0
@@ -34,6 +36,18 @@ struct DownloadedSong: Codable, Identifiable, Hashable, Sendable {
         return s < 10 ? "\(m):0\(s)" : "\(m):\(s)"
     }
 
+    /// 按文件格式与平均码率推导音质标签，和在线歌曲同口径
+    var qualityLabel: String? {
+        let ext = (fileName as NSString).pathExtension.lowercased()
+        if ["flac", "alac", "wav", "aiff", "aif"].contains(ext) { return "无损" }
+        guard durationMs > 0, fileSize > 0 else { return nil }
+        let kbps = Double(fileSize) * 8 / (Double(durationMs) / 1000) / 1000
+        if kbps >= 300 { return "320K" }
+        if kbps >= 180 { return "192K" }
+        if kbps >= 110 { return "128K" }
+        return nil
+    }
+
     var fileSizeText: String {
         ByteCountFormatter.string(fromByteCount: fileSize, countStyle: .file)
     }
@@ -42,8 +56,8 @@ struct DownloadedSong: Codable, Identifiable, Hashable, Sendable {
         APISong(
             id: id,
             name: name,
-            artists: [APIArtistBrief(id: 0, name: artist, picUrl: nil)],
-            album: APIAlbumBrief(id: 0, name: album, picUrl: coverUrl),
+            artists: [APIArtistBrief(id: artistId ?? 0, name: artist, picUrl: nil)],
+            album: APIAlbumBrief(id: albumId ?? 0, name: album, picUrl: coverUrl),
             duration: durationMs
         )
     }

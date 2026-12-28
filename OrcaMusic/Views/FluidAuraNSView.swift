@@ -92,7 +92,6 @@ final class FluidAuraNSView: NSView {
     private var orbLayers: [CALayer] = []
     private var currentSongId: Int = -1
     private var isPlaying: Bool = true
-    private var isFluidMotionEnabled: Bool = true
     private var isWindowVisible: Bool = false
     private var visibilityObserver: NSViewWindowVisibilityObserver?
     private var currentPalette: ArtworkColorPalette?
@@ -173,7 +172,7 @@ final class FluidAuraNSView: NSView {
         }
     }
 
-    func update(palette: ArtworkColorPalette, songId: Int, isPlaying: Bool, isFluidMotionEnabled: Bool) {
+    func update(palette: ArtworkColorPalette, songId: Int, isPlaying: Bool) {
         let songChanged = (songId != currentSongId)
         currentSongId = songId
 
@@ -182,7 +181,6 @@ final class FluidAuraNSView: NSView {
         }
 
         self.isPlaying = isPlaying
-        self.isFluidMotionEnabled = isFluidMotionEnabled
         applyAnimationSpeed()
     }
 
@@ -191,8 +189,8 @@ final class FluidAuraNSView: NSView {
         let height = bounds.height
         guard width > 20 && height > 20 else { return }
 
-        let orbDiameter = max(width, height) * 1.35
-        let shimmerDiameter = max(width, height) * 0.90
+        let orbDiameter = max(width, height) * 0.95
+        let shimmerDiameter = max(width, height) * 0.70
         let orbBounds = CGRect(x: 0, y: 0, width: orbDiameter, height: orbDiameter)
         let shimmerBounds = CGRect(x: 0, y: 0, width: shimmerDiameter, height: shimmerDiameter)
 
@@ -212,7 +210,7 @@ final class FluidAuraNSView: NSView {
             let s = specs[idx]
             orb.bounds = (idx == 4) ? shimmerBounds : orbBounds
             orb.position = CGPoint(x: width * s.cx, y: height * s.cy)
-            orb.opacity = (idx == 4) ? 0.30 : 0.78
+            orb.opacity = (idx == 4) ? 0.16 : 0.52
             orb.removeAllAnimations()
 
             let posAnim = CAKeyframeAnimation(keyPath: "position")
@@ -309,7 +307,7 @@ final class FluidAuraNSView: NSView {
 
     private func applyAnimationSpeed() {
         guard let rootLayer = self.layer else { return }
-        setCALayer(rootLayer, animating: isPlaying && isFluidMotionEnabled && isWindowVisible && window != nil)
+        setCALayer(rootLayer, animating: isPlaying && isWindowVisible && window != nil)
     }
 
     private func makeLissajousPath(

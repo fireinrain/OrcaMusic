@@ -10,13 +10,17 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Release-v0.4.6-0071e3?style=flat-square" alt="Version" />
+  <img src="https://img.shields.io/badge/Release-v0.4.7-0071e3?style=flat-square" alt="Version" />
   <img src="https://img.shields.io/badge/Platform-macOS%2014.0%2B-black?style=flat-square&logo=apple" alt="Platform" />
   <img src="https://img.shields.io/badge/Language-Swift%205%20%2F%206-F05138?style=flat-square&logo=swift" alt="Language" />
   <img src="https://img.shields.io/badge/Framework-SwiftUI%20%2F%20Observation-0071e3?style=flat-square" alt="Framework" />
   <img src="https://img.shields.io/badge/API-Native%20Swift%20SDK-brightgreen?style=flat-square" alt="API" />
   <img src="https://img.shields.io/badge/Backend-Zero%20Dependency-blue?style=flat-square" alt="Backend" />
   <img src="https://img.shields.io/badge/License-MIT-blue?style=flat-square" alt="License" />
+</p>
+
+<p align="center">
+  🌐 <a href="https://github.com/fireinrain/OrcaMusic"><strong>官方网站</strong></a> · <a href="https://github.com/fireinrain/OrcaMusic/releases">下载最新版</a>
 </p>
 
 ---
@@ -35,18 +39,24 @@
 
 <table>
   <tr>
-    <td><<img width="500" height="340" alt="Screenshot 2026-12-14 at 17 14 55" src="https://github.com/user-attachments/assets/b2e3eff2-054b-4012-86d2-89e8b2e0c209" />></td>
-    <td><img width="500" height="340" alt="Screenshot 2026-12-14 at 17 21 11" src="https://github.com/user-attachments/assets/8369091d-c554-49f2-8e45-180cf5224db6" /></td>
+    <td><img width="500" alt="OrcaMusic 现在就听" src="docs/screenshots/home.jpg" /></td>
+    <td><img width="500" alt="OrcaMusic 逐字歌词" src="docs/screenshots/lyrics.jpg" /></td>
   </tr>
   <tr>
-    <td><img width="500" height="340" alt="Screenshot 2026-12-14 at 17 22 31" src="https://github.com/user-attachments/assets/843d5b9f-3bad-4a85-a672-11e971b113b9" /></td>
-    <td><img width="500" height="340" alt="Screenshot 2026-12-14 at 17 16 00" src="https://github.com/user-attachments/assets/d2d3b629-12ac-414d-9e41-f4057aabf490" /></td>
+    <td><img width="500" alt="OrcaMusic 私人 FM" src="docs/screenshots/fm.jpg" /></td>
+    <td><img width="500" alt="OrcaMusic 歌单广场" src="docs/screenshots/plaza.jpg" /></td>
   </tr>
   <tr>
-    <td><img width="500" height="340" alt="Screenshot 2026-12-14 at 17 14 32" src="https://github.com/user-attachments/assets/6be7c0fd-a504-406b-8a6a-a86e7eb16b92" /></td>
-    <td><img width="500" height="340" alt="Screenshot 2026-12-16 at 12 07 43" src="https://github.com/user-attachments/assets/499c6d02-a2c0-4393-968b-c304139a2d1b" /></td>
+    <td><img width="500" alt="OrcaMusic 排行榜" src="docs/screenshots/charts.jpg" /></td>
+    <td><img width="500" alt="OrcaMusic 电台" src="docs/screenshots/radio.jpg" /></td>
   </tr>
   <tr>
+    <td><img width="500" alt="OrcaMusic 专辑墙" src="docs/screenshots/albums.jpg" /></td>
+    <td><img width="500" alt="OrcaMusic 本地与下载" src="docs/screenshots/local.jpg" /></td>
+  </tr>
+  <tr>
+    <td><img width="500" alt="OrcaMusic 音源与试听设置" src="docs/screenshots/source.jpg" /></td>
+  </tr>
 </table>
 
 
@@ -114,7 +124,7 @@
 - **官方毫秒级 YRC 逐字时间轴引擎**：
   - 自动对接网易云官方高级歌词接口，提取毫秒级 `yrc` 逐字时间轴数据；
   - 遇到长音拖拽时流光精准对齐，间奏停顿流光自动暂停，发音秒级同步点亮；
-  - 针对无逐字轴的标准歌词，内置基于字数与语速的自适应演唱时长估算算法。
+  - 针对无逐字轴的行级歌词，直接整行高亮，不按行时长模拟逐字扫光（估算进度与实际演唱对不上）。
 - **GPU 几何 Alpha 遮罩宽度裁剪（0 CoreText 排版重构）**：
   - 告别高频重构 `LinearGradient` 造成的着色器与文本反复排版开销；
   - 底层常驻静态暗色文本，顶层常驻静态主题色文本，仅由 CoreAnimation 改变顶层图层 Mask 几何宽度（附带 8pt 边缘平滑羽化），大幅消减 CPU 开销。
@@ -124,7 +134,7 @@
 - **歌词样式全功能自定义面板 (`LyricsStyleSettingsPopover`)**：
   - **排版对齐**：经典居左对齐 / 沉浸大幕居中对齐；
   - **字号规格**：标准 (24pt) / 放大 (30pt) / 巨幕 (36pt)；
-  - **动效模式**：实时逐字卡拉OK扫光 / 经典聚光灯聚焦；
+  - **逐字动效**：有逐字时间轴的歌实时卡拉OK扫光，行级歌词整行高亮；
   - **景深虚焦效果 (Depth Blur)**：采用原生对比度与透明度衰减，0 GPU 卷积滤镜损耗；
   - **双语翻译对照**：外语歌词中文对照自由开关；
   - **上下边缘渐隐**：顶部与底部 48~64pt 柔和羽化遮罩；
@@ -147,11 +157,10 @@
 - **真实仪器采样能耗基准 (Time Profiler Verified)**：
   > *注：以下性能基准数据基于 Apple Silicon (M 系列芯片) 环境下，使用 Xcode Instruments (Time Profiler) 进行真实场景采样测得。*
   - **主界面静置播放**：平均 CPU 占用率稳定在约 **6.2%**（主要为 CoreAudio 原生硬件解码开销）；
-  - **全屏动态逐字歌词展开**：平均 CPU 占用率稳定在约 **12% ~ 14%**（与 Apple Music 原生全屏歌词处于同一水准）；
-  - **全屏经典聚光灯模式**：平均 CPU 占用率稳定在约 **6% ~ 7%**。
+  - **全屏动态逐字歌词展开**：平均 CPU 占用率稳定在约 **12% ~ 14%**（与 Apple Music 原生全屏歌词处于同一水准）。
 - **自适应时间观察器分频 (Adaptive Tick Throttling)**：
-  - 在未打开歌词页面或选择聚光灯模式时，AVPlayer 时间广播自动降频至 **~3.3Hz（每 300ms 一次）**，消减 66% 主线程无意义唤醒；
-  - 仅在进入逐字歌词模式时以 10Hz 全频响应保障丝滑。
+  - 在未打开歌词页面时，AVPlayer 时间广播自动降频至 **~3.3Hz（每 300ms 一次）**，消减 66% 主线程无意义唤醒；
+  - 仅在逐字歌词扫光时以 10Hz 全频响应保障丝滑。
 - **1Hz 秒级时钟解耦**：
   - 播放时间文本解耦为独立的 `currentSecond: Int`，每秒仅排版计算 1 次，消减 90% 的字符串拼接。
 - **内存热缓存机制 (Hot Data Cache)**：
@@ -309,7 +318,7 @@ OrcaMusic/
 
 ### 1. 克隆与打开项目
 ```bash
-git clone https://github.com/golove/OrcaMusic.git
+git clone https://github.com/fireinrain/OrcaMusic.git
 cd OrcaMusic
 open OrcaMusic.xcodeproj
 ```
@@ -352,10 +361,19 @@ sudo xattr -dr com.apple.quarantine /Applications/OrcaMusic.app
 
 ## 📝 更新日志 (Release Notes)
 
-### [v0.4.6] - 2026-12-20
-#### 🐋 项目更名 OrcaMusic、macOS 14 最低支持与双工具链兼容
-- **🏷️ 全面更名为 OrcaMusic**：
-  - 工程、Scheme、源码目录、Bundle ID (`com.golove.OrcaMusic`)、缓存目录、备份后缀、App Intents 标识与文档全部同步更新，无旧命名残留。
+### [v0.4.6] - 2026-12-24
+- **🎤 歌词**：仅真实 YRC 逐字时间轴才逐字扫光，行级歌词整行高亮不假扫；逐字换行按词流式排版；高光纯白、底色灰；歌词页背景改为封面预模糊静态背景，切歌平滑交叉淡入，CPU 从约 35% 降到约 10%。
+- **🖥️ 桌面歌词**：背景只保留磨砂与全透，磨砂圆角无尖角；宽度滑块改原生控件可正常拖动；未锁定时控件常显，锁定后全隐藏并鼠标穿透（⇧⌘L 解锁）。
+- **🔥 发现**：现在就听新增热门歌手与新碟上架区块及「查看更多」；排行榜页新增排行榜 / 新碟上架 / 热门歌手三选项；热门歌手支持全部 / 华语 / 欧美 / 日韩筛选与前三名大图卡；歌手页热门歌曲双列排版。
+- **❤️ 资料库**：侧边栏新增「我喜欢的音乐」（未登录点红心先存本地，登录后同步网易云），播放历史 / 我喜欢的音乐 / 本地与下载显示歌曲数；选中行跟随个性化主题色；窗口缩放时侧边栏不再被挤压。
+- **📋 表格**：所有歌曲列表列宽合理分配，新增「喜欢」列与音质标签（Hi-Res / 无损 / 320K），艺人与专辑均可点击跳转，本地与下载同样支持。
+- **🌐 本地化**：全面排查补齐英文 / 繁中翻译约 195 条，音源设置、睡眠定时等弹窗不再漏中文；音源设置弹窗改为毛玻璃材质。
+- **⚡️ 性能**：普通播放 CPU 从约 8% 降到约 5%（菜单栏频谱动画降至 15fps）；歌词页背景预模糊缓存，不再每帧重模糊全屏。
+- **🔌 音源**：新增内置「七零喵」解灰源并置于队列首位；换源结果校验完整时长，拒绝 30s 试听片段冒充完整歌曲；试听时自动重试官方标准音质；启动即初始化音源配置，修复未打开音源设置时换源不生效的问题。
+- **📁 下载目录**：下载与本地导入迁移到应用支持目录，启动不再反复弹文件夹权限，已有下载自动迁移。
+- **🧪 测试**：64 项单元测试全部通过；睡眠定时断言跟随当前语言，英文 CI 环境同样通过。
+
+#### 🐋 OrcaMusic 更名、macOS 14 最低支持与双工具链兼容
 - **🖥️ macOS 14.0 最低支持**：
   - 全部构建配置部署目标统一为 `MACOSX_DEPLOYMENT_TARGET = 14.0`；
   - macOS 14 上窗口背景回退为 `.background(.thinMaterial)`（macOS 15+ 继续使用 `.containerBackground(..., for: .window)`）；
@@ -366,6 +384,7 @@ sudo xattr -dr com.apple.quarantine /Applications/OrcaMusic.app
 - **🪟 弹层边界修复**：语言与主题选择框改用 `NSPopover` 并夹紧到主窗口内，不再越过应用左边界；独立 HostingController 显式注入 `ThemeManager` / `LanguageManager` 环境，修复点击语言时闪退。
 - **🖼️ Dock 图标**：AppIcon 全部尺寸应用 macOS 风格圆角遮罩。
 - **🔄 发布流程**：Release 工作流支持手动输入版本号，并在打包前强制校验 `Info.plist` 与 `x86_64`/`arm64` 两个 slice 的 `minos 14.0`。
+
 
 ### [v0.4.5] - 2026-12-14
 #### 🎛️ 可配置音源管理、30s 试听缓存隔离与 UI 架构精简

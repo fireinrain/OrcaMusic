@@ -13,6 +13,12 @@ import os
 enum KeychainHelper {
     private static let service = "com.golove.OrcaMusic"
     private static let cookieAccount = "netease_cookie"
+    #if DEBUG
+    // Debug 每次 rebuild 签名哈希变化且 cfprefsd 异步刷盘容易丢，直接落盘到 Application Support
+    private static var debugCookieFileURL: URL {
+        AppPaths.appSupportFile("debug_cookie.txt")
+    }
+    #endif
 
     /// 保存 Cookie 到系统 Keychain（优先原子更新现有条目，避免先删后写失败导致凭据丢失）
     @discardableResult
@@ -30,6 +36,9 @@ enum KeychainHelper {
         ]
 
         let updateStatus = SecItemUpdate(searchQuery as CFDictionary, attributesToUpdate as CFDictionary)
+        #if DEBUG
+        try? cookie.write(to: debugCookieFileURL, atomically: true, encoding: .utf8)
+        #endif
         if updateStatus == errSecSuccess {
             return true
         }
@@ -51,6 +60,12 @@ enum KeychainHelper {
 
     /// 从系统 Keychain 读取 Cookie
     static func loadCookie() -> String? {
+        #if DEBUG
+        if let debugCookie = try? String(contentsOf: debugCookieFileURL, encoding: .utf8),
+           !debugCookie.isEmpty {
+            return debugCookie
+        }
+        #endif
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -75,5 +90,8 @@ enum KeychainHelper {
             kSecAttrAccount as String: cookieAccount
         ]
         SecItemDelete(query as CFDictionary)
+        #if DEBUG
+        try? FileManager.default.removeItem(at: debugCookieFileURL)
+        #endif
     }
 }
