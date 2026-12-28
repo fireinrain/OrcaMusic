@@ -142,16 +142,17 @@ jobs:
           test -d "$STAGE"
           test -d "$STAGE/OrcaMusic.app"
 
-          # 使用新版 macOS diskutil image create from 创建压缩 DMG
-          diskutil image create from \
-            --volumeName "OrcaMusic" \
-            --format UDZO \
-            "$STAGE" \
+          # 使用跨 macOS 版本的 hdiutil 创建压缩 DMG
+          hdiutil create \
+            -volname "OrcaMusic" \
+            -srcfolder "$STAGE" \
+            -ov \
+            -format UDZO \
             "$DIST/OrcaMusic.dmg"
 
-          # 检查 DMG 是否成功生成并输出镜像信息
+          # 检查 DMG 是否成功生成并校验镜像
           test -s "$DIST/OrcaMusic.dmg"
-          diskutil image info "$DIST/OrcaMusic.dmg"
+          hdiutil verify "$DIST/OrcaMusic.dmg"
 
           # 生成发布包 SHA-256 校验清单供客户端更新器核验
           (cd "$DIST" && shasum -a 256 OrcaMusic.zip OrcaMusic.dmg > SHA256SUMS.txt)
