@@ -313,7 +313,7 @@ OrcaMusic/
 ### 环境要求
 - **macOS**：最低支持 **macOS 14.0 (Sonoma)** 及以上版本 (全面支持 Apple Silicon 与 Intel 架构)。
   > **ℹ️ 系统兼容性说明**：`@Observable` / `@Bindable`、`.symbolEffect`、`.scrollTargetLayout`、`.onKeyPress`、`.toolbarBackground(.hidden, for: .windowToolbar)` 等特性均自 macOS 14 起可用。唯一需要降级的 macOS 15 特性是 `.containerBackground(.thinMaterial, for: .window)`：在 macOS 14 上会自动回退为 `.background(.thinMaterial)`，窗口材质观感保持一致；macOS 15+ 继续使用原生窗口背景。Xcode 26+ 构建时会启用系统支持的 MetricKit 监控；Xcode 16.2 因当前 macOS SDK 未暴露相应指标接口会自动跳过该可选监控，不影响播放、歌词与界面功能。
-- **Xcode**：Xcode 16.2 或更高版本（项目文件格式与 Swift 语法已兼容 Xcode 16.2；Xcode 26+ 会使用更完整的系统 API 分支；CI 使用 Xcode 27.2）
+- **Xcode**：Xcode 16.2 或更高版本（项目文件格式与 Swift 语法已兼容 Xcode 16.2；Xcode 26+ 会使用更完整的系统 API 分支；CI 使用 macOS 15 + Xcode 16.2）
 - **后端服务**：**无需配置任何外部服务**（内置 Swift 原生 SDK 直连网易云，彻底脱离 Node.js / Docker）
 
 ### 1. 克隆与打开项目
